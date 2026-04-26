@@ -1,0 +1,147 @@
+package cc.mcstory.lmcore.waterfallbridge;
+
+import net.md_5.bungee.api.config.ServerInfo;
+import net.md_5.bungee.api.connection.Server;
+import org.junit.Test;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.io.IOException;
+import java.util.Collections;
+import java.util.UUID;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+public final class PlayerStateTransferBarrierTest {
+    @Test
+    public void shouldInterceptOnlyRealCrossServerTransfers() {
+        PlayerStateTransferBarrier barrier = new PlayerStateTransferBarrier(null, config());
+        UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000123");
+        try {
+            assertFalse(barrier.shouldIntercept(playerId, "survival-1", "survival-1"));
+            assertFalse(barrier.shouldIntercept(null, "survival-1", "survival-2"));
+            assertTrue(barrier.shouldIntercept(playerId, "survival-1", "survival-2"));
+        } finally {
+            barrier.shutdown();
+        }
+    }
+
+    @Test
+    public void bypassIsConsumedForOneReconnectOnly() {
+        PlayerStateTransferBarrier barrier = new PlayerStateTransferBarrier(null, config());
+        UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000123");
+        try {
+            barrier.markBypass(playerId, "survival-2");
+
+            assertFalse(barrier.shouldIntercept(playerId, "survival-1", "survival-2"));
+            assertTrue(barrier.shouldIntercept(playerId, "survival-1", "survival-2"));
+        } finally {
+            barrier.shutdown();
+        }
+    }
+
+    @Test
+    public void transferResultResponseIsDecoded() throws Exception {
+        byte[] payload = PlayerStateTransferMessages.writePrepareResult(
+                "request-1",
+                "00000000-0000-0000-0000-000000000123",
+                false,
+                "TIMEOUT",
+                "source did not respond"
+        );
+
+        PlayerStateTransferMessages.PrepareTransferResult result =
+                PlayerStateTransferMessages.readPrepareResult(payload);
+
+        assertEquals("request-1", result.requestId());
+        assertEquals("00000000-0000-0000-0000-000000000123", result.playerUuid());
+        assertFalse(result.success());
+        assertEquals("TIMEOUT", result.code());
+        assertEquals("source did not respond", result.message());
+        assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.length() <= 20);
+    }
+
+    @Test
+    public void transferResultSourceMustMatchPendingSource() {
+        PlayerStateTransferBarrier barrier = new PlayerStateTransferBarrier(null, config());
+        try {
+            assertTrue(barrier.isExpectedSource("survival-1", fakeServer("survival-1")));
+            assertFalse(barrier.isExpectedSource("survival-1", fakeServer("survival-2")));
+            assertFalse(barrier.isExpectedSource("survival-1", null));
+        } finally {
+            barrier.shutdown();
+        }
+    }
+
+    @Test
+    public void transferRequestRequiresSharedSecret() throws Exception {
+        assertThrows(IOException.class, () -> PlayerStateTransferMessages.writePrepareRequest(
+                "request-1",
+                "00000000-0000-0000-0000-000000000123",
+                "Steve",
+                "survival-1",
+                "survival-2",
+                5000,
+                ""
+        ));
+        assertTrue(PlayerStateTransferMessages.writePrepareRequest(
+                "request-1",
+                "00000000-0000-0000-0000-000000000123",
+                "Steve",
+                "survival-1",
+                "survival-2",
+                5000,
+                "secret"
+        ).length > 0);
+    }
+
+    private ProxyBridgeConfig config() {
+        return new ProxyBridgeConfig(
+                "127.0.0.1",
+                19132,
+                "secret",
+                3000,
+                true,
+                true,
+                "",
+                Collections.<String, String>emptyMap(),
+                true,
+                5000,
+                PlayerStateTransferMessages.DEFAULT_CHANNEL,
+                "角色数据正在保存，请稍后再试。"
+        );
+    }
+
+    private Server fakeServer(final String name) {
+        final ServerInfo info = (ServerInfo) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{ServerInfo.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        if ("getName".equals(method.getName())) {
+                            return name;
+                        }
+                        return null;
+                    }
+                }
+        );
+        return (Server) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{Server.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        if ("getInfo".equals(method.getName())) {
+                            return info;
+                        }
+                        return null;
+                    }
+                }
+        );
+    }
+}

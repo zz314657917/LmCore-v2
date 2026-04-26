@@ -1,0 +1,263 @@
+# LmCore
+
+LmCore 是 Lm 系列插件的公共依赖插件，目标环境为 Java 8、Spigot/Paper/CatServer 1.12.2，并尽量保持向高版本服务端兼容。
+
+> 本目录是 `LmCore-v2` 独立仓库，用于继续玩家状态跨服一致性 V2 重构；V1 仓库保留在 `F:/mcplugins/LmCore`，不要在 V1 内继续追加 V2 改动。
+
+当前 Maven 版本仍为 `1.1.0-SNAPSHOT`，本文档对应已经落地的数据库 profile 收口实现。
+
+## 当前提供的能力
+
+- `serverId()` / `serverDisplayName()`：统一当前服务器标识，支持通过 Waterfall 桥接在空服时自动识别子服名
+- `DatabaseService`：统一 MySQL 连接池与多 profile 管理
+- `AiService`：OpenAI-compatible `/chat/completions` 请求
+- `JsonService`：统一 Gson 入口
+- `ChatService`：PlayerChat / Bukkit 聊天捕获适配
+- `EconomyService`：Vault / PlayerPoints / PlayerCurrency 统一支付
+- `PlaceholderService`：统一 PlaceholderAPI 解析
+- `MessageService`、`PaginationService`、`FormatService`、`CompatService`
+
+## 数据库配置模型
+
+真实数据库连接信息只放在 `plugins/LmCore/config.yml`。
+
+### 共享单库
+
+```yaml
+database:
+  default:
+    enabled: true
+    host: "127.0.0.1"
+    port: 3306
+    database: "minecraft"
+    username: "root"
+    password: "password"
+```
+
+这种模式下，业务插件直接通过 `core.database("插件名")` 取连接，但如果没有专属 profile，会自动回退到默认库。
+
+### 按插件分库
+
+```yaml
+database:
+  default:
+    enabled: true
+    host: "127.0.0.1"
+    port: 3306
+    database: "minecraft"
+    username: "root"
+    password: "password"
+  plugins:
+    LmAiSupport:
+      database: "lmaisupport"
+    LmAuditWatch:
+      database: "audit_watch"
+    LmSkillView:
+      database: "lmskillview"
+      pool:
+        maximum-pool-size: 6
+```
+
+`database.plugins.<PluginName>` 默认继承 `database.default`，只需要覆盖差异字段。
+
+### 旧配置兼容
+
+如果仍在使用旧版顶层写法：
+
+```yaml
+database:
+  enabled: true
+  host: "127.0.0.1"
+  port: 3306
+  database: "minecraft"
+  username: "root"
+  password: "password"
+```
+
+LmCore 仍会把它当作默认库加载，并在重载/状态输出里提示迁移到 `database.default.*`。
+
+## 对外 API
+
+```java
+LmCoreService core = LmCoreApi.get();
+
+DatabaseService defaultDb = core.database();
+DatabaseService auditDb = core.database("LmAuditWatch");
+String serverId = core.serverId();
+
+String json = core.json().toJson(data);
+String parsed = core.placeholders().parse(player, text);
+```
+
+约定：
+
+- `database()` 表示默认库
+- `database("PluginName")` 表示指定插件 profile
+- 如果没有对应 profile，会自动回退到默认库
+- `LmCore` 的 `ai.*` 只负责通用接口参数；具体业务插件的人格或 `systemPrompt` 由各插件自己维护
+
+### 服务器标识 API
+
+如果你的插件愿意接 `LmCore` 依赖，可以直接使用：
+
+```java
+String serverId = LmCoreApi.serverId();
+String displayName = LmCoreApi.serverDisplayName();
+```
+
+或者通过 Bukkit `ServicesManager` 读取轻量接口：
+
+```java
+RegisteredServiceProvider<ServerIdentityService> registration =
+        Bukkit.getServicesManager().getRegistration(ServerIdentityService.class);
+if (registration != null) {
+    ServerIdentityService identity = registration.getProvider();
+    String serverId = identity.serverId();
+}
+```
+
+### PlaceholderAPI 占位符
+
+如果别的插件不想接 `LmCore` Maven 依赖，但支持 PlaceholderAPI，可以直接读取：
+
+- `%lmcore_server_id%`
+- `%lmcore_server_display_name%`
+- `%lmcore_server_status%`
+
+其中 `%lmcore_server_id%` 就是当前通过 Waterfall 桥接或本地 fallback 得到的统一服务器 ID。
+
+## Waterfall 子服名桥接
+
+如果不想在每个业务插件里单独维护 `server.id`，可以让所有插件统一调用：
+
+```java
+String serverId = LmCoreApi.require().serverId();
+```
+
+### 设计目标
+
+- Bukkit 侧统一从 `LmCore` 读取 `serverId()`
+- 无玩家在线时，仍然可以从 Waterfall 识别当前子服
+- 不需要为每个业务插件单独配置子服名
+
+### 部署方式
+
+1. 后端服继续安装 `LmCore`
+2. Waterfall 额外安装 `lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar`
+3. 两端配置相同的 `shared-secret`
+4. 后端服启用 `server.proxy-bridge.enabled: true`
+
+后端服 `plugins/LmCore/config.yml` 示例：
+
+```yaml
+server:
+  id: "default"
+  display-name: "默认服务器"
+  proxy-bridge:
+    enabled: true
+    host: "127.0.0.1"
+    port: 19132
+    shared-secret: "replace-me"
+    connect-timeout-ms: 3000
+    read-timeout-ms: 3000
+    refresh-interval-seconds: 60
+    sync-display-name-with-proxy-id: false
+
+player-state:
+  proxy-transfer-barrier:
+    enabled: true
+    timeout-ms: 5000
+    channel: "LmCorePS"
+```
+
+Waterfall `plugins/LmCoreWaterfallBridge/config.yml` 示例：
+
+```yaml
+listener:
+  host: "127.0.0.1"
+  port: 19132
+  shared-secret: "replace-me"
+  socket-timeout-ms: 3000
+
+matcher:
+  allow-unique-port-fallback: true
+  resolve-hostnames: true
+
+player-state-transfer-barrier:
+  enabled: true
+  timeout-ms: 5000
+  channel: "LmCorePS"
+  fail-message: "角色数据正在保存，请稍后再试。"
+```
+
+### 匹配规则
+
+- 优先按 Waterfall `servers` 里的目标地址和后端服上报的本机地址集合 + 端口匹配
+- 如果主机名无法命中，但该端口在 Waterfall 中唯一，可回退为“唯一端口匹配”
+- 如果桥接失败，`LmCore` 会继续使用本地 `server.id` 或 `server-name` 作为 fallback
+
+### 玩家状态转服屏障
+
+启用 `player-state-transfer-barrier` 后，Waterfall 会在玩家从源服转到目标服前先向源服 LmCore 发送保存/释放请求。源服确认 `PlayerStateSyncService.releaseAll(playerId, true, timeout)` 成功后才重新发起转服；超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照。
+
+默认 plugin message channel 使用 `LmCorePS`，是为了兼容 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
+
+### 限制
+
+- 如果多个后端服共用同一端口，且主机名/IP 也无法区分，桥接会返回 `AMBIGUOUS`
+- `shared-secret` 不能为空，且桥接监听地址不应暴露到公网
+
+## 管理命令
+
+```text
+/lmcore status
+/lmcore deps
+/lmcore reload
+/lmcore testdb
+/lmcore testdb LmAuditWatch
+/lmcore testai 你好
+```
+
+## 已接入插件的数据库用法
+
+- `LmAiSupport`：使用 `core.database("LmAiSupport")`
+- `LmAuditWatch`：使用 `core.database("LmAuditWatch")`
+- `LmSkillView`：`storage.type=mysql` 时使用 `core.database("LmSkillView")`
+
+`LmPlayerTalent` 和 `LMMasterLoot` 当前只接入了经济层，数据库仍由插件自身管理。
+
+## 构建
+
+```powershell
+mvn clean package -DskipTests
+mvn install -DskipTests
+```
+
+产物：
+
+```text
+target/lm-core-1.1.0-SNAPSHOT.jar
+waterfall-bridge/target/lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar
+```
+
+测试服部署目标：
+
+```text
+F:/minecraft/server/paper-1.12.2/plugins/LmCore.jar
+```
+
+## 兼容说明
+
+- Java 8
+- Bukkit/Spigot/Paper/CatServer 1.12.2
+- PlaceholderAPI 为硬依赖
+- PlayerChat、PlayerCurrency、Vault、PlayerPoints 为可选依赖
+- 默认优先使用服务器现有的 `com.mysql.jdbc.Driver`，也支持 `com.mysql.cj.jdbc.Driver`
+
+## 补充：日志清理与配置补全
+
+- 新增 `log-cleanup.enabled`，默认 `true`
+- 新增 `log-cleanup.retention-days`，默认 `15`
+- 新增 `log-cleanup.interval-hours`，默认 `24`
+- 新增管理员命令 `/lmcore cleanlogs`
+- 现有 `config.yml` 在插件启动和 `/lmcore reload` 时会自动补齐缺失的默认配置项，但不会覆盖你已经改过的值

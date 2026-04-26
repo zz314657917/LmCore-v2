@@ -1,0 +1,41 @@
+# LmCore Waterfall 桥接配置
+# 作用：让后端 Bukkit/Spigot/Paper 服务器在无玩家在线时，也能从 Waterfall 获取自己的子服名。
+
+listener:
+  # 建议只监听内网或本机，不要暴露到公网。
+  host: "127.0.0.1"
+  port: 19132
+  # 与所有后端服的 server.proxy-bridge.shared-secret 保持一致。
+  shared-secret: ""
+  # 每个桥接连接的读超时，单位毫秒。
+  socket-timeout-ms: 3000
+
+matcher:
+  # 当多个子服端口不同但主机名无法匹配时，是否允许“唯一端口”直接判定。
+  allow-unique-port-fallback: true
+  # 是否把 Waterfall servers 节点里的主机名解析成 IP 再做匹配。
+  resolve-hostnames: true
+
+server-groups:
+  # 没有显式配置分组的子服会回退到该值；留空则回退到子服名。
+  default: ""
+  # 按业务分组列出 Waterfall config.yml 里的 servers 节点名。
+  # 示例：
+  # groups:
+  #   survival:
+  #     - "survival-1"
+  #     - "survival-2"
+  #   lobby:
+  #     - "lobby-1"
+  #   economy:
+  #     - "trade-1"
+  groups: {}
+
+player-state-transfer-barrier:
+  # 启用后，玩家转服前先要求源服保存并释放 LmCore 玩家状态；失败会取消本次转服。
+  # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。
+  enabled: true
+  timeout-ms: 5000
+  # Bukkit 1.12.2 plugin message channel 最多 20 字符；后端 LmCore 配置必须保持一致。
+  channel: "LmCorePS"
+  fail-message: "角色数据正在保存，请稍后再试。"

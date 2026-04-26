@@ -1,0 +1,26 @@
+---
+title: LmCore Knowledge Base
+type: index
+repo: LmCore
+last_verified: 2026-04-15
+---
+
+# 说明
+这是 `LmCore` 的结构化知识库。目标是让新会话先读入口、项目地图和构建验证，再按需补充当前任务，而不是反复翻整仓源码。
+
+# 推荐阅读顺序
+1. `knowledge/01-project-map.md`
+2. `knowledge/02-dev-rules.md`
+3. `knowledge/03-build-and-verify.md`
+4. `knowledge/05-current-focus.md`
+5. `knowledge/06-ai-runtime-notes.md`
+6. `knowledge/tasks/current-task.md`
+
+# 目录
+- `00-start-here.md`：AI 入口
+- `01-project-map.md`：项目地图
+- `02-dev-rules.md`：开发规则
+- `03-build-and-verify.md`：构建与验证
+- `05-current-focus.md`：当前关注点
+- `06-ai-runtime-notes.md`：AI 接入与运行时排障记录
+- `tasks/current-task.md`：当前任务状态

@@ -1,0 +1,1452 @@
+package cc.mcstory.lmcore.internal.playerstate;
+
+import cc.mcstory.lmcore.api.DatabaseRegistryService;
+import cc.mcstory.lmcore.api.DatabaseService;
+import cc.mcstory.lmcore.api.JsonService;
+import cc.mcstory.lmcore.api.PlayerStateHandle;
+import cc.mcstory.lmcore.api.PlayerStateLoadState;
+import cc.mcstory.lmcore.api.PlayerStateSaveResult;
+import cc.mcstory.lmcore.api.PlayerStateStore;
+import cc.mcstory.lmcore.api.PlayerStateSyncOptions;
+import cc.mcstory.lmcore.api.PlayerStateSyncService;
+import cc.mcstory.lmcore.api.RedisEventEnvelope;
+import cc.mcstory.lmcore.api.RedisEventService;
+import cc.mcstory.lmcore.api.RedisSubscription;
+import cc.mcstory.lmcore.api.ServerIdentityService;
+import com.google.gson.JsonObject;
+import org.bukkit.Bukkit;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitTask;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.logging.Logger;
+
+public final class DefaultPlayerStateSyncService implements PlayerStateSyncService {
+    private static final String PLAYER_STATE_TOPIC = "lmcore.player-state.changed";
+    private static final String PLAYER_STATE_HANDOFF_TOPIC = "lmcore.player-state.handoff";
+    private static final long HANDOFF_POLL_INTERVAL_MILLIS = 100L;
+    private static final long LEASE_HEARTBEAT_INTERVAL_TICKS = 100L;
+    private static final int DEFAULT_WORKER_THREADS = 2;
+    private static final int MAX_WORKER_THREADS = 16;
+    private static final int EXECUTOR_QUEUE_CAPACITY = 1024;
+    private static final int DEFAULT_SQL_QUERY_TIMEOUT_SECONDS = 5;
+
+    private final Plugin corePlugin;
+    private final Logger logger;
+    private final DatabaseRegistryService databases;
+    private final ServerIdentityService serverIdentity;
+    private final RedisEventService redis;
+    private final JsonService json;
+    private final ThreadPoolExecutor executor;
+    private final BooleanSupplier primaryThreadChecker;
+    private final AtomicInteger workerCounter = new AtomicInteger();
+    private final ConcurrentMap<String, StateHandleImpl<?>> handles = new ConcurrentHashMap<String, StateHandleImpl<?>>();
+    private volatile long defaultHandoffWaitMillis = PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS;
+    private volatile long defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
+    private volatile int queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
+    private volatile RedisSubscription redisSubscription;
+    private volatile RedisSubscription handoffSubscription;
+    private volatile BukkitTask heartbeatTask;
+
+    public DefaultPlayerStateSyncService(Plugin corePlugin,
+                                         DatabaseRegistryService databases,
+                                         ServerIdentityService serverIdentity,
+                                         RedisEventService redis,
+                                         JsonService json) {
+        this(corePlugin, databases, serverIdentity, redis, json, new BooleanSupplier() {
+            @Override
+            public boolean getAsBoolean() {
+                return isPrimaryThreadSafe();
+            }
+        });
+    }
+
+    DefaultPlayerStateSyncService(Plugin corePlugin,
+                                  DatabaseRegistryService databases,
+                                  ServerIdentityService serverIdentity,
+                                  RedisEventService redis,
+                                  JsonService json,
+                                  BooleanSupplier primaryThreadChecker) {
+        if (corePlugin == null) {
+            throw new IllegalArgumentException("corePlugin is null");
+        }
+        if (databases == null) {
+            throw new IllegalArgumentException("databases is null");
+        }
+        if (serverIdentity == null) {
+            throw new IllegalArgumentException("serverIdentity is null");
+        }
+        if (json == null) {
+            throw new IllegalArgumentException("json is null");
+        }
+        this.corePlugin = corePlugin;
+        this.logger = corePlugin.getLogger();
+        this.databases = databases;
+        this.serverIdentity = serverIdentity;
+        this.redis = redis;
+        this.json = json;
+        this.primaryThreadChecker = primaryThreadChecker == null ? new BooleanSupplier() {
+            @Override
+            public boolean getAsBoolean() {
+                return false;
+            }
+        } : primaryThreadChecker;
+        this.executor = new ThreadPoolExecutor(
+                DEFAULT_WORKER_THREADS,
+                DEFAULT_WORKER_THREADS,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<Runnable>(EXECUTOR_QUEUE_CAPACITY),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable, "LmCore-PlayerStateSync-" + workerCounter.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                }
+        );
+        subscribeRedis();
+        startLeaseHeartbeat();
+    }
+
+    @Override
+    public <T> PlayerStateHandle<T> register(Plugin owner, PlayerStateStore<T> store, PlayerStateSyncOptions options) {
+        if (owner == null) {
+            throw new IllegalArgumentException("owner is null");
+        }
+        if (store == null) {
+            throw new IllegalArgumentException("store is null");
+        }
+        if (options == null) {
+            throw new IllegalArgumentException("options is null");
+        }
+
+        String pluginKey = owner.getDescription().getName();
+        String storeStateKey = requireValue(store.stateKey(), "store.stateKey");
+        String optionStateKey = requireValue(options.stateKey(), "options.stateKey");
+        if (!storeStateKey.equals(optionStateKey)) {
+            throw new IllegalArgumentException("stateKey mismatch: store=" + storeStateKey + ", options=" + optionStateKey);
+        }
+        if (!options.explicitTimings()) {
+            options = options.withTimings(defaultHandoffWaitMillis, defaultSessionLeaseMillis);
+        }
+
+        String handleKey = handleKey(pluginKey, storeStateKey);
+        StateHandleImpl<T> handle = new StateHandleImpl<T>(pluginKey, store, options);
+        StateHandleImpl<?> previous = handles.putIfAbsent(handleKey, handle);
+        if (previous != null) {
+            throw new IllegalStateException("PlayerStateHandle already registered: " + handleKey);
+        }
+
+        try {
+            handle.validateRegistration();
+            return handle;
+        } catch (RuntimeException exception) {
+            handles.remove(handleKey, handle);
+            throw exception;
+        }
+    }
+
+    public void reload(FileConfiguration config) {
+        if (config == null) {
+            defaultHandoffWaitMillis = PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS;
+            defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
+            queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
+            configureWorkerThreads(DEFAULT_WORKER_THREADS);
+            return;
+        }
+        defaultHandoffWaitMillis = positiveLong(
+                config.getLong("player-state.handoff-wait-ms", PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS),
+                PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS
+        );
+        defaultSessionLeaseMillis = positiveLong(
+                config.getLong("player-state.session-lease-ms", PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS),
+                PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS
+        );
+        queryTimeoutSeconds = Math.max(0, config.getInt(
+                "player-state.sql-query-timeout-seconds",
+                DEFAULT_SQL_QUERY_TIMEOUT_SECONDS
+        ));
+        configureWorkerThreads(config.getInt("player-state.worker-threads", DEFAULT_WORKER_THREADS));
+    }
+
+    @Override
+    public String statusMessage() {
+        int registeredHandles = 0;
+        int ready = 0;
+        int loading = 0;
+        int dirty = 0;
+        int stale = 0;
+        int redisHandles = 0;
+        for (StateHandleImpl<?> handle : handles.values()) {
+            registeredHandles++;
+            ready += handle.count(PlayerStateLoadState.READY);
+            loading += handle.count(PlayerStateLoadState.LOADING);
+            stale += handle.count(PlayerStateLoadState.STALE);
+            dirty += handle.dirtyCount();
+            if (handle.options.enableRedisInvalidation()) {
+                redisHandles++;
+            }
+        }
+        return "registered-handles=" + registeredHandles
+                + ", ready=" + ready
+                + ", loading=" + loading
+                + ", stale=" + stale
+                + ", dirty=" + dirty
+                + ", worker-threads=" + executor.getCorePoolSize()
+                + ", active-tasks=" + executor.getActiveCount()
+                + ", pending-tasks=" + executor.getQueue().size()
+                + ", queue-remaining=" + executor.getQueue().remainingCapacity()
+                + ", sql-timeout-seconds=" + queryTimeoutSeconds
+                + ", redis-handles=" + redisHandles;
+    }
+
+    @Override
+    public List<String> statusLines() {
+        List<String> lines = new ArrayList<String>();
+        lines.add("详细状态: " + statusMessage());
+        lines.add("Redis 广播 topic: " + PLAYER_STATE_TOPIC + ", handoff-topic: " + PLAYER_STATE_HANDOFF_TOPIC
+                + ", service=" + (redis == null ? "missing" : redis.statusMessage()));
+        return lines;
+    }
+
+    @Override
+    public boolean releaseAll(UUID playerId, boolean flushFirst, long timeoutMillis) {
+        if (playerId == null) {
+            throw new IllegalArgumentException("playerId is null");
+        }
+        boolean success = true;
+        for (StateHandleImpl<?> handle : handles.values()) {
+            if (!handle.release(playerId, flushFirst, timeoutMillis)) {
+                success = false;
+            }
+        }
+        return success;
+    }
+
+    public void shutdown() {
+        if (redisSubscription != null) {
+            redisSubscription.close();
+            redisSubscription = null;
+        }
+        if (handoffSubscription != null) {
+            handoffSubscription.close();
+            handoffSubscription = null;
+        }
+        stopLeaseHeartbeat();
+        for (StateHandleImpl<?> handle : handles.values()) {
+            handle.clearLocalState();
+        }
+        handles.clear();
+        executor.shutdownNow();
+    }
+
+    void heartbeatAllSessions() {
+        for (StateHandleImpl<?> handle : handles.values()) {
+            handle.heartbeatActiveSessions();
+        }
+    }
+
+    private void subscribeRedis() {
+        if (redis == null) {
+            return;
+        }
+        try {
+            redisSubscription = redis.subscribe(corePlugin, PLAYER_STATE_TOPIC, new cc.mcstory.lmcore.api.RedisEventHandler() {
+                @Override
+                public void handle(RedisEventEnvelope envelope) {
+                    handleRedisEnvelope(envelope);
+                }
+            });
+            handoffSubscription = redis.subscribe(corePlugin, PLAYER_STATE_HANDOFF_TOPIC, new cc.mcstory.lmcore.api.RedisEventHandler() {
+                @Override
+                public void handle(RedisEventEnvelope envelope) {
+                    handleHandoffEnvelope(envelope);
+                }
+            });
+        } catch (Exception exception) {
+            logger.warning("LmCore PlayerStateSync redis subscribe failed: " + safeMessage(exception));
+        }
+    }
+
+    private void handleRedisEnvelope(RedisEventEnvelope envelope) {
+        if (envelope == null || envelope.payloadJson() == null || envelope.payloadJson().trim().isEmpty()) {
+            return;
+        }
+        try {
+            JsonObject payload = json.parseObject(envelope.payloadJson());
+            String pluginKey = getRequiredString(payload, "pluginKey");
+            String stateKey = getRequiredString(payload, "stateKey");
+            String playerUuid = getRequiredString(payload, "playerUuid");
+            String sessionId = getOptionalString(payload, "sessionId");
+            long revision = payload.has("revision") ? payload.get("revision").getAsLong() : 0L;
+
+            StateHandleImpl<?> handle = handles.get(handleKey(pluginKey, stateKey));
+            if (handle == null) {
+                return;
+            }
+            handle.markStale(UUID.fromString(playerUuid), sessionId, revision);
+        } catch (Exception exception) {
+            logger.warning("LmCore PlayerStateSync invalid redis payload: " + safeMessage(exception));
+        }
+    }
+
+    private void handleHandoffEnvelope(RedisEventEnvelope envelope) {
+        if (envelope == null || envelope.payloadJson() == null || envelope.payloadJson().trim().isEmpty()) {
+            return;
+        }
+        if (envelope.targetServerId() != null
+                && envelope.targetServerId().trim().length() > 0
+                && !envelope.targetServerId().equalsIgnoreCase(serverIdentity.serverId())) {
+            return;
+        }
+        try {
+            JsonObject payload = json.parseObject(envelope.payloadJson());
+            String pluginKey = getRequiredString(payload, "pluginKey");
+            String stateKey = getRequiredString(payload, "stateKey");
+            String playerUuid = getRequiredString(payload, "playerUuid");
+            StateHandleImpl<?> handle = handles.get(handleKey(pluginKey, stateKey));
+            if (handle == null) {
+                return;
+            }
+            handle.handleHandoffRequest(UUID.fromString(playerUuid));
+        } catch (Exception exception) {
+            logger.warning("LmCore PlayerStateSync invalid handoff payload: " + safeMessage(exception));
+        }
+    }
+
+    private String getRequiredString(JsonObject payload, String key) {
+        String value = getOptionalString(payload, key);
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalArgumentException("missing " + key);
+        }
+        return value;
+    }
+
+    private String getOptionalString(JsonObject payload, String key) {
+        return payload.has(key) && !payload.get(key).isJsonNull() ? payload.get(key).getAsString() : null;
+    }
+
+    private String handleKey(String pluginKey, String stateKey) {
+        return pluginKey + ":" + stateKey;
+    }
+
+    private String requireValue(String value, String label) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalArgumentException(label + " is blank");
+        }
+        return value.trim();
+    }
+
+    private String safeMessage(Throwable throwable) {
+        String message = throwable == null ? null : throwable.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? (throwable == null ? "unknown" : throwable.getClass().getSimpleName())
+                : message;
+    }
+
+    private long positiveLong(long value, long fallback) {
+        return value > 0L ? value : fallback;
+    }
+
+    private void configureWorkerThreads(int requestedThreads) {
+        int threads = Math.max(1, Math.min(MAX_WORKER_THREADS, requestedThreads));
+        if (threads > executor.getMaximumPoolSize()) {
+            executor.setMaximumPoolSize(threads);
+            executor.setCorePoolSize(threads);
+            return;
+        }
+        executor.setCorePoolSize(threads);
+        executor.setMaximumPoolSize(threads);
+    }
+
+    private static boolean isPrimaryThreadSafe() {
+        try {
+            return Bukkit.isPrimaryThread();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void startLeaseHeartbeat() {
+        try {
+            heartbeatTask = Bukkit.getScheduler().runTaskTimerAsynchronously(corePlugin, new Runnable() {
+                @Override
+                public void run() {
+                    heartbeatAllSessions();
+                }
+            }, LEASE_HEARTBEAT_INTERVAL_TICKS, LEASE_HEARTBEAT_INTERVAL_TICKS);
+        } catch (Throwable ignored) {
+            heartbeatTask = null;
+        }
+    }
+
+    private void stopLeaseHeartbeat() {
+        BukkitTask current = heartbeatTask;
+        heartbeatTask = null;
+        if (current != null) {
+            current.cancel();
+        }
+    }
+
+    private final class StateHandleImpl<T> implements PlayerStateHandle<T> {
+        private final String pluginKey;
+        private final PlayerStateStore<T> store;
+        private final PlayerStateSyncOptions options;
+        private final ConcurrentMap<UUID, Entry<T>> entries = new ConcurrentHashMap<UUID, Entry<T>>();
+        private final ConcurrentMap<UUID, CompletableFuture<?>> playerOperations = new ConcurrentHashMap<UUID, CompletableFuture<?>>();
+        private volatile boolean coordinatorTablesReady;
+        private volatile String coordinatorTablesReadyKey = "";
+
+        private StateHandleImpl(String pluginKey, PlayerStateStore<T> store, PlayerStateSyncOptions options) {
+            this.pluginKey = pluginKey;
+            this.store = store;
+            this.options = options;
+        }
+
+        @Override
+        public String pluginKey() {
+            return pluginKey;
+        }
+
+        @Override
+        public String stateKey() {
+            return store.stateKey();
+        }
+
+        @Override
+        public CompletableFuture<PlayerStateLoadState> ensureLoaded(UUID playerId) {
+            if (playerId == null) {
+                throw new IllegalArgumentException("playerId is null");
+            }
+            Entry<T> entry = entry(playerId);
+            synchronized (entry) {
+                if (entry.loadState == PlayerStateLoadState.READY) {
+                    return CompletableFuture.completedFuture(PlayerStateLoadState.READY);
+                }
+                if (entry.loadState == PlayerStateLoadState.LOADING && entry.activeLoadFuture != null) {
+                    return entry.activeLoadFuture;
+                }
+                entry.loadState = PlayerStateLoadState.LOADING;
+                CompletableFuture<PlayerStateLoadState> future = enqueue(playerId, new TaskSupplier<PlayerStateLoadState>() {
+                    @Override
+                    public PlayerStateLoadState get() throws Exception {
+                        return loadNow(playerId, entry);
+                    }
+                });
+                entry.activeLoadFuture = future;
+                future.whenComplete((state, throwable) -> {
+                    synchronized (entry) {
+                        if (entry.activeLoadFuture == future) {
+                            entry.activeLoadFuture = null;
+                        }
+                        if (throwable != null) {
+                            entry.loadState = PlayerStateLoadState.FAILED;
+                            entry.lastError = safeMessage(throwable);
+                        }
+                    }
+                });
+                return future;
+            }
+        }
+
+        @Override
+        public PlayerStateLoadState loadState(UUID playerId) {
+            Entry<T> entry = entries.get(playerId);
+            return entry == null ? PlayerStateLoadState.NOT_REQUESTED : entry.loadState;
+        }
+
+        @Override
+        public T snapshot(UUID playerId) {
+            Entry<T> entry = entries.get(playerId);
+            return entry == null ? null : entry.snapshot;
+        }
+
+        @Override
+        public void setSnapshot(UUID playerId, T snapshot) {
+            Entry<T> entry = entry(playerId);
+            synchronized (entry) {
+                entry.snapshot = snapshot;
+                entry.dirty = true;
+            }
+        }
+
+        @Override
+        public CompletableFuture<PlayerStateSaveResult> save(UUID playerId) {
+            if (playerId == null) {
+                throw new IllegalArgumentException("playerId is null");
+            }
+            Entry<T> entry = entries.get(playerId);
+            if (entry == null || (entry.loadState != PlayerStateLoadState.READY && entry.loadState != PlayerStateLoadState.STALE)) {
+                return CompletableFuture.completedFuture(PlayerStateSaveResult.DATA_NOT_READY);
+            }
+            return enqueue(playerId, new TaskSupplier<PlayerStateSaveResult>() {
+                @Override
+                public PlayerStateSaveResult get() throws Exception {
+                    return saveNow(playerId, entry);
+                }
+            });
+        }
+
+        @Override
+        public boolean flush(UUID playerId, long timeoutMillis) {
+            CompletableFuture<?> future = playerOperations.get(playerId);
+            if (future == null) {
+                return true;
+            }
+            return await(future, timeout(timeoutMillis), "flush");
+        }
+
+        @Override
+        public boolean flushAll(long timeoutMillis) {
+            long actualTimeout = timeout(timeoutMillis);
+            boolean success = true;
+            for (CompletableFuture<?> future : new ArrayList<CompletableFuture<?>>(playerOperations.values())) {
+                if (!await(future, actualTimeout, "flushAll")) {
+                    success = false;
+                }
+            }
+            return success;
+        }
+
+        @Override
+        public boolean release(UUID playerId, boolean flushFirst, long timeoutMillis) {
+            if (playerId == null) {
+                throw new IllegalArgumentException("playerId is null");
+            }
+            Entry<T> entry = entries.get(playerId);
+            if (entry == null) {
+                return true;
+            }
+            if (wouldBlockPrimaryThread(null, "release")) {
+                return false;
+            }
+            final long actualTimeout = timeout(timeoutMillis);
+            final ReleaseDeadline deadline = new ReleaseDeadline(deadlineFromNow(actualTimeout));
+            CompletableFuture<Boolean> future = enqueue(playerId, new TaskSupplier<Boolean>() {
+                @Override
+                public Boolean get() throws Exception {
+                    return flushFirst ? handoffNow(playerId, entry, deadline) : releaseNow(playerId, entry, deadline);
+                }
+            });
+            boolean success = Boolean.TRUE.equals(awaitReleaseBoolean(future, deadline, actualTimeout, "release"));
+            if (success) {
+                entries.remove(playerId);
+                playerOperations.remove(playerId);
+            }
+            return success;
+        }
+
+        private void validateRegistration() {
+            DatabaseService database = databaseService();
+            if (options.failFastWhenDatabaseUnavailable()) {
+                if (database == null || !database.isAvailable() || !database.testConnection()) {
+                    throw new IllegalStateException("LmCore database unavailable for " + pluginKey + "/" + stateKey());
+                }
+            }
+            if (database != null && database.isAvailable()) {
+                ensureCoordinatorTables(database);
+            }
+        }
+
+        private PlayerStateLoadState loadNow(UUID playerId, Entry<T> entry) throws Exception {
+            DatabaseService database = databaseService();
+            if (database == null || !database.isAvailable()) {
+                entry.loadState = PlayerStateLoadState.FAILED;
+                entry.lastError = "database unavailable";
+                if (options.failFastWhenDatabaseUnavailable()) {
+                    throw new IllegalStateException("LmCore database unavailable for " + pluginKey + "/" + stateKey());
+                }
+                return entry.loadState;
+            }
+            ensureCoordinatorTables(database);
+
+            String newSessionId = UUID.randomUUID().toString();
+            long startedAt = System.currentTimeMillis();
+            boolean handoffRequested = false;
+            while (true) {
+                long now = System.currentTimeMillis();
+                SessionRow current = currentSessionRow(database, playerId);
+                if (current != null
+                        && !serverIdentity.serverId().equalsIgnoreCase(current.ownerServerId)
+                        && !leaseExpired(current, now)) {
+                    if (!handoffRequested) {
+                        requestHandoff(playerId, current.ownerServerId);
+                        handoffRequested = true;
+                    }
+                    if (now - startedAt >= options.handoffWaitMillis()) {
+                        synchronized (entry) {
+                            entry.lastError = "timed out waiting for remote session release from " + current.ownerServerId;
+                            entry.loadState = PlayerStateLoadState.FAILED;
+                        }
+                        return entry.loadState;
+                    }
+                    sleepQuietly(HANDOFF_POLL_INTERVAL_MILLIS);
+                    continue;
+                }
+
+                try (Connection connection = openConnection(database)) {
+                    connection.setAutoCommit(false);
+                    try {
+                        if (!tryAcquireSession(connection, playerId, newSessionId, now)) {
+                            connection.rollback();
+                            if (now - startedAt >= options.handoffWaitMillis()) {
+                                synchronized (entry) {
+                                    entry.lastError = "timed out acquiring player-state session";
+                                    entry.loadState = PlayerStateLoadState.FAILED;
+                                }
+                                return entry.loadState;
+                            }
+                            sleepQuietly(HANDOFF_POLL_INTERVAL_MILLIS);
+                            continue;
+                        }
+                        long revision = currentRevision(connection, playerId);
+                        T snapshot = store.load(connection, playerId);
+                        if (!touchSession(connection, playerId, newSessionId, "READY", now)) {
+                            connection.rollback();
+                            synchronized (entry) {
+                                entry.loadState = PlayerStateLoadState.STALE;
+                                entry.lastError = "session superseded during load";
+                            }
+                            return entry.loadState;
+                        }
+                        connection.commit();
+                        synchronized (entry) {
+                            entry.sessionId = newSessionId;
+                            entry.revision = revision;
+                            entry.snapshot = snapshot;
+                            entry.dirty = false;
+                            entry.lastError = null;
+                            entry.loadState = PlayerStateLoadState.READY;
+                        }
+                        return entry.loadState;
+                    } catch (Exception exception) {
+                        rollbackQuietly(connection);
+                        throw exception;
+                    }
+                }
+            }
+        }
+
+        private void handleHandoffRequest(UUID playerId) {
+            Entry<T> entry = entries.get(playerId);
+            if (entry == null) {
+                return;
+            }
+            final ReleaseDeadline deadline = new ReleaseDeadline(deadlineFromNow(options.defaultFlushTimeoutMillis()));
+            CompletableFuture<Boolean> future = enqueue(playerId, new TaskSupplier<Boolean>() {
+                @Override
+                public Boolean get() throws Exception {
+                    return handoffNow(playerId, entry, deadline);
+                }
+            });
+            future.whenComplete((released, throwable) -> {
+                if (throwable != null) {
+                    logger.warning("LmCore PlayerStateSync handoff failed for " + pluginKey + "/" + stateKey()
+                            + "/" + playerId + ": " + safeMessage(throwable));
+                    return;
+                }
+                if (Boolean.TRUE.equals(released)) {
+                    entries.remove(playerId, entry);
+                }
+            });
+        }
+
+        private boolean handoffNow(UUID playerId, Entry<T> entry, ReleaseDeadline deadline) throws Exception {
+            if (!deadline.active()) {
+                return false;
+            }
+            PlayerStateLoadState state = entry.loadState;
+            if (state == PlayerStateLoadState.READY || state == PlayerStateLoadState.STALE) {
+                PlayerStateSaveResult saveResult = saveNow(playerId, entry);
+                if (saveResult != PlayerStateSaveResult.SUCCESS && saveResult != PlayerStateSaveResult.NO_CHANGES) {
+                    return false;
+                }
+            }
+            if (!deadline.active()) {
+                return false;
+            }
+            return releaseNow(playerId, entry, deadline);
+        }
+
+        private PlayerStateSaveResult saveNow(UUID playerId, Entry<T> entry) throws Exception {
+            T snapshot;
+            String sessionId;
+            long expectedRevision;
+            synchronized (entry) {
+                if (!entry.dirty) {
+                    return PlayerStateSaveResult.NO_CHANGES;
+                }
+                if (entry.loadState != PlayerStateLoadState.READY && entry.loadState != PlayerStateLoadState.STALE) {
+                    return PlayerStateSaveResult.DATA_NOT_READY;
+                }
+                snapshot = entry.snapshot;
+                sessionId = entry.sessionId;
+                expectedRevision = entry.revision;
+            }
+
+            DatabaseService database = databaseService();
+            if (database == null || !database.isAvailable()) {
+                synchronized (entry) {
+                    entry.lastError = "database unavailable";
+                    entry.loadState = PlayerStateLoadState.FAILED;
+                }
+                return PlayerStateSaveResult.FAILED;
+            }
+            ensureCoordinatorTables(database);
+
+            long now = System.currentTimeMillis();
+            try (Connection connection = openConnection(database)) {
+                connection.setAutoCommit(false);
+                try {
+                    String currentSessionId = currentSessionId(connection, playerId);
+                    if (currentSessionId == null || !currentSessionId.equals(sessionId)) {
+                        connection.rollback();
+                        synchronized (entry) {
+                            entry.loadState = PlayerStateLoadState.STALE;
+                        }
+                        return PlayerStateSaveResult.STALE_SESSION;
+                    }
+
+                    long dbRevision = currentRevision(connection, playerId);
+                    if (dbRevision != expectedRevision) {
+                        connection.rollback();
+                        synchronized (entry) {
+                            entry.loadState = PlayerStateLoadState.STALE;
+                        }
+                        return PlayerStateSaveResult.STALE_REVISION;
+                    }
+
+                    long nextRevision = expectedRevision + 1L;
+                    upsertRevision(connection, playerId, nextRevision, sessionId, now);
+                    store.replace(connection, playerId, snapshot);
+                    if (!touchSession(connection, playerId, sessionId, "READY", now)) {
+                        connection.rollback();
+                        synchronized (entry) {
+                            entry.loadState = PlayerStateLoadState.STALE;
+                        }
+                        return PlayerStateSaveResult.STALE_SESSION;
+                    }
+                    connection.commit();
+
+                    synchronized (entry) {
+                        entry.revision = nextRevision;
+                        entry.dirty = false;
+                        entry.loadState = PlayerStateLoadState.READY;
+                        entry.lastError = null;
+                    }
+                    publishChange(playerId, nextRevision, sessionId, "saved");
+                    return PlayerStateSaveResult.SUCCESS;
+                } catch (Exception exception) {
+                    rollbackQuietly(connection);
+                    throw exception;
+                }
+            } catch (Exception exception) {
+                synchronized (entry) {
+                    entry.lastError = safeMessage(exception);
+                    entry.loadState = PlayerStateLoadState.FAILED;
+                }
+                return PlayerStateSaveResult.FAILED;
+            }
+        }
+
+        private boolean releaseNow(UUID playerId, Entry<T> entry, ReleaseDeadline deadline) throws Exception {
+            if (!deadline.active()) {
+                return false;
+            }
+            String sessionId = entry.sessionId;
+            DatabaseService database = databaseService();
+            if (sessionId != null && (database == null || !database.isAvailable())) {
+                synchronized (entry) {
+                    entry.lastError = "database unavailable during release";
+                }
+                return false;
+            }
+            if (sessionId != null && database != null && database.isAvailable()) {
+                if (!deadline.active()) {
+                    return false;
+                }
+                ensureCoordinatorTables(database);
+                if (!deadline.active()) {
+                    return false;
+                }
+                try (Connection connection = openConnection(database)) {
+                    connection.setAutoCommit(false);
+                    try {
+                        if (!deadline.active()) {
+                            connection.rollback();
+                            return false;
+                        }
+                        try (PreparedStatement statement = connection.prepareStatement(
+                                "DELETE FROM lmcore_player_state_session " +
+                                        "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ?")) {
+                            statement.setString(1, pluginKey);
+                            statement.setString(2, stateKey());
+                            statement.setString(3, playerId.toString());
+                            statement.setString(4, sessionId);
+                            statement.executeUpdate();
+                        }
+                        if (!deadline.active()) {
+                            connection.rollback();
+                            return false;
+                        }
+                        connection.commit();
+                    } catch (Exception exception) {
+                        rollbackQuietly(connection);
+                        throw exception;
+                    }
+                }
+            }
+            publishChange(playerId, entry.revision, sessionId, "released");
+            return true;
+        }
+
+        private void publishChange(UUID playerId, long revision, String sessionId, String changeType) {
+            if (!options.enableRedisInvalidation() || redis == null || !redis.enabled()) {
+                return;
+            }
+            Map<String, Object> payload = new LinkedHashMap<String, Object>();
+            payload.put("pluginKey", pluginKey);
+            payload.put("stateKey", stateKey());
+            payload.put("playerUuid", playerId.toString());
+            payload.put("revision", revision);
+            payload.put("sessionId", sessionId);
+            payload.put("changeType", changeType);
+
+            redis.publish(corePlugin, new RedisEventEnvelope(
+                    UUID.randomUUID().toString(),
+                    PLAYER_STATE_TOPIC,
+                    serverIdentity.serverId(),
+                    null,
+                    playerId.toString(),
+                    System.currentTimeMillis(),
+                    json.toJson(payload)
+            ));
+        }
+
+        private void markStale(UUID playerId, String eventSessionId, long eventRevision) {
+            Entry<T> entry = entries.get(playerId);
+            if (entry == null) {
+                return;
+            }
+            synchronized (entry) {
+                if (entry.sessionId != null && entry.sessionId.equals(eventSessionId)) {
+                    return;
+                }
+                if (eventRevision <= entry.revision && entry.loadState != PlayerStateLoadState.LOADING) {
+                    return;
+                }
+                entry.loadState = PlayerStateLoadState.STALE;
+            }
+        }
+
+        private int count(PlayerStateLoadState state) {
+            int count = 0;
+            for (Entry<T> entry : entries.values()) {
+                if (entry.loadState == state) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private int dirtyCount() {
+            int count = 0;
+            for (Entry<T> entry : entries.values()) {
+                if (entry.dirty) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private void heartbeatActiveSessions() {
+            for (Map.Entry<UUID, Entry<T>> mapEntry : entries.entrySet()) {
+                UUID playerId = mapEntry.getKey();
+                Entry<T> entry = mapEntry.getValue();
+                if (entry == null || entry.sessionId == null) {
+                    continue;
+                }
+                if (entry.loadState != PlayerStateLoadState.READY
+                        && entry.loadState != PlayerStateLoadState.STALE
+                        && entry.loadState != PlayerStateLoadState.LOADING) {
+                    continue;
+                }
+                if (entry.heartbeatPending) {
+                    continue;
+                }
+                synchronized (entry) {
+                    if (entry.heartbeatPending || entry.sessionId == null) {
+                        continue;
+                    }
+                    entry.heartbeatPending = true;
+                }
+                CompletableFuture<Boolean> future = enqueue(playerId, new TaskSupplier<Boolean>() {
+                    @Override
+                    public Boolean get() throws Exception {
+                        return heartbeatNow(playerId, entry);
+                    }
+                });
+                future.whenComplete((refreshed, throwable) -> {
+                    synchronized (entry) {
+                        entry.heartbeatPending = false;
+                    }
+                });
+            }
+        }
+
+        private void clearLocalState() {
+            entries.clear();
+            playerOperations.clear();
+        }
+
+        private Entry<T> entry(UUID playerId) {
+            Entry<T> existing = entries.get(playerId);
+            if (existing != null) {
+                return existing;
+            }
+            Entry<T> created = new Entry<T>();
+            Entry<T> previous = entries.putIfAbsent(playerId, created);
+            return previous == null ? created : previous;
+        }
+
+        private DatabaseService databaseService() {
+            return databases.database(pluginKey);
+        }
+
+        private Connection openConnection(DatabaseService database) throws SQLException {
+            Connection connection = database.getConnection();
+            if (queryTimeoutSeconds <= 0) {
+                return connection;
+            }
+            InvocationHandler handler = new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    Object result;
+                    try {
+                        result = method.invoke(connection, args);
+                    } catch (InvocationTargetException exception) {
+                        throw exception.getTargetException();
+                    }
+                    if (result instanceof Statement && createsStatement(method.getName())) {
+                        applyQueryTimeout((Statement) result);
+                    }
+                    return result;
+                }
+            };
+            return (Connection) Proxy.newProxyInstance(
+                    DefaultPlayerStateSyncService.class.getClassLoader(),
+                    new Class<?>[]{Connection.class},
+                    handler
+            );
+        }
+
+        private boolean createsStatement(String methodName) {
+            return "createStatement".equals(methodName)
+                    || "prepareStatement".equals(methodName)
+                    || "prepareCall".equals(methodName);
+        }
+
+        private void applyQueryTimeout(Statement statement) {
+            try {
+                statement.setQueryTimeout(queryTimeoutSeconds);
+            } catch (SQLFeatureNotSupportedException ignored) {
+                // Legacy MySQL drivers may not support per-statement timeouts.
+            } catch (SQLException ignored) {
+                // Query timeout is a best-effort guard; the SQL operation still runs without it.
+            }
+        }
+
+        private long timeout(long requested) {
+            return requested > 0L ? requested : options.defaultFlushTimeoutMillis();
+        }
+
+        private long deadlineFromNow(long timeoutMillis) {
+            long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMillis));
+            return System.nanoTime() + timeoutNanos;
+        }
+
+        private boolean deadlineExpired(long deadlineNanos) {
+            return System.nanoTime() - deadlineNanos >= 0L;
+        }
+
+        private boolean await(CompletableFuture<?> future, long timeoutMillis) {
+            return await(future, timeoutMillis, "await");
+        }
+
+        private boolean await(CompletableFuture<?> future, long timeoutMillis, String operation) {
+            if (wouldBlockPrimaryThread(future, operation)) {
+                return false;
+            }
+            try {
+                future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (Exception exception) {
+                return false;
+            }
+        }
+
+        private Boolean awaitReleaseBoolean(CompletableFuture<Boolean> future,
+                                            ReleaseDeadline deadline,
+                                            long timeoutMillis,
+                                            String operation) {
+            if (wouldBlockPrimaryThread(future, operation)) {
+                deadline.cancel();
+                return Boolean.FALSE;
+            }
+            try {
+                return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException exception) {
+                deadline.cancel();
+                return Boolean.FALSE;
+            } catch (InterruptedException exception) {
+                deadline.cancel();
+                Thread.currentThread().interrupt();
+                return Boolean.FALSE;
+            } catch (Exception exception) {
+                return Boolean.FALSE;
+            }
+        }
+
+        private boolean wouldBlockPrimaryThread(CompletableFuture<?> future, String operation) {
+            if (!primaryThreadChecker.getAsBoolean()) {
+                return false;
+            }
+            if (future != null && future.isDone()) {
+                return false;
+            }
+            logger.warning("LmCore PlayerStateSync " + operation + " refused to block on Bukkit primary thread for "
+                    + pluginKey + "/" + stateKey());
+            return true;
+        }
+
+        private <R> CompletableFuture<R> enqueue(UUID playerId, TaskSupplier<R> supplier) {
+            while (true) {
+                CompletableFuture<?> previous = playerOperations.get(playerId);
+                CompletableFuture<R> next;
+                if (previous == null) {
+                    next = schedule(supplier);
+                    if (playerOperations.putIfAbsent(playerId, next) == null) {
+                        cleanupOperation(playerId, next);
+                        return next;
+                    }
+                    continue;
+                }
+                next = previous.handle((ignored, throwable) -> null)
+                        .thenCompose(ignored -> schedule(supplier));
+                if (playerOperations.replace(playerId, previous, next)) {
+                    cleanupOperation(playerId, next);
+                    return next;
+                }
+            }
+        }
+
+        private <R> void cleanupOperation(UUID playerId, CompletableFuture<R> future) {
+            future.whenComplete((result, throwable) -> {
+                CompletableFuture<?> current = playerOperations.get(playerId);
+                if (current == future) {
+                    playerOperations.remove(playerId, future);
+                }
+            });
+        }
+
+        private <R> CompletableFuture<R> schedule(TaskSupplier<R> supplier) {
+            CompletableFuture<R> future = new CompletableFuture<R>();
+            try {
+                executor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            future.complete(invokeSupplier(supplier));
+                        } catch (Throwable throwable) {
+                            future.completeExceptionally(throwable);
+                        }
+                    }
+                });
+            } catch (RuntimeException exception) {
+                future.completeExceptionally(exception);
+            }
+            return future;
+        }
+
+        private <R> R invokeSupplier(TaskSupplier<R> supplier) {
+            try {
+                return supplier.get();
+            } catch (RuntimeException exception) {
+                throw exception;
+            } catch (Exception exception) {
+                throw new RuntimeException(exception);
+            }
+        }
+
+        private void ensureCoordinatorTables(DatabaseService database) {
+            String coordinatorKey = coordinatorKey(database);
+            if (coordinatorTablesReady && coordinatorKey.equals(coordinatorTablesReadyKey)) {
+                return;
+            }
+            synchronized (this) {
+                if (coordinatorTablesReady && coordinatorKey.equals(coordinatorTablesReadyKey)) {
+                    return;
+                }
+                try (Connection connection = openConnection(database);
+                     Statement statement = connection.createStatement()) {
+                    statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_session (" +
+                            "plugin_key VARCHAR(64) NOT NULL," +
+                            "state_key VARCHAR(64) NOT NULL," +
+                            "player_uuid VARCHAR(36) NOT NULL," +
+                            "session_id VARCHAR(36) NOT NULL," +
+                            "owner_server_id VARCHAR(64) NOT NULL," +
+                            "load_state VARCHAR(16) NOT NULL," +
+                            "acquired_at BIGINT NOT NULL," +
+                            "touched_at BIGINT NOT NULL," +
+                            "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
+                    statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_revision (" +
+                            "plugin_key VARCHAR(64) NOT NULL," +
+                            "state_key VARCHAR(64) NOT NULL," +
+                            "player_uuid VARCHAR(36) NOT NULL," +
+                            "revision BIGINT NOT NULL," +
+                            "updated_at BIGINT NOT NULL," +
+                            "updated_by_server VARCHAR(64) NOT NULL," +
+                            "updated_by_session VARCHAR(36) NOT NULL," +
+                            "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
+                    coordinatorTablesReady = true;
+                    coordinatorTablesReadyKey = coordinatorKey;
+                } catch (SQLException exception) {
+                    throw new IllegalStateException("Failed to initialize player-state coordination tables for " + pluginKey + "/" + stateKey(), exception);
+                }
+            }
+        }
+
+        private boolean heartbeatNow(UUID playerId, Entry<T> entry) throws Exception {
+            String sessionId = entry.sessionId;
+            if (sessionId == null) {
+                return false;
+            }
+            DatabaseService database = databaseService();
+            if (database == null || !database.isAvailable()) {
+                return false;
+            }
+            ensureCoordinatorTables(database);
+            long now = System.currentTimeMillis();
+            try (Connection connection = openConnection(database);
+                 PreparedStatement statement = connection.prepareStatement(
+                         "UPDATE lmcore_player_state_session SET touched_at = ? " +
+                                 "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ?")) {
+                statement.setLong(1, now);
+                statement.setString(2, pluginKey);
+                statement.setString(3, stateKey());
+                statement.setString(4, playerId.toString());
+                statement.setString(5, sessionId);
+                boolean refreshed = statement.executeUpdate() > 0;
+                if (!refreshed) {
+                    synchronized (entry) {
+                        entry.loadState = PlayerStateLoadState.STALE;
+                    }
+                }
+                return refreshed;
+            }
+        }
+
+        private SessionRow currentSessionRow(DatabaseService database, UUID playerId) throws SQLException {
+            try (Connection connection = openConnection(database)) {
+                return currentSessionRow(connection, playerId);
+            }
+        }
+
+        private SessionRow currentSessionRow(Connection connection, UUID playerId) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT session_id, owner_server_id, load_state, touched_at " +
+                            "FROM lmcore_player_state_session WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
+                statement.setString(1, pluginKey);
+                statement.setString(2, stateKey());
+                statement.setString(3, playerId.toString());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        return null;
+                    }
+                    return new SessionRow(
+                            resultSet.getString("session_id"),
+                            resultSet.getString("owner_server_id"),
+                            resultSet.getString("load_state"),
+                            resultSet.getLong("touched_at")
+                    );
+                }
+            }
+        }
+
+        private boolean tryAcquireSession(Connection connection, UUID playerId, String sessionId, long acquiredAt) throws SQLException {
+            long staleBefore = acquiredAt - Math.max(1000L, options.sessionLeaseMillis());
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE lmcore_player_state_session SET session_id = ?, owner_server_id = ?, load_state = ?, acquired_at = ?, touched_at = ? " +
+                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND (owner_server_id = ? OR touched_at <= ?)")) {
+                update.setString(1, sessionId);
+                update.setString(2, serverIdentity.serverId());
+                update.setString(3, "LOADING");
+                update.setLong(4, acquiredAt);
+                update.setLong(5, acquiredAt);
+                update.setString(6, pluginKey);
+                update.setString(7, stateKey());
+                update.setString(8, playerId.toString());
+                update.setString(9, serverIdentity.serverId());
+                update.setLong(10, staleBefore);
+                if (update.executeUpdate() > 0) {
+                    return true;
+                }
+            }
+
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO lmcore_player_state_session " +
+                            "(plugin_key, state_key, player_uuid, session_id, owner_server_id, load_state, acquired_at, touched_at) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                insert.setString(1, pluginKey);
+                insert.setString(2, stateKey());
+                insert.setString(3, playerId.toString());
+                insert.setString(4, sessionId);
+                insert.setString(5, serverIdentity.serverId());
+                insert.setString(6, "LOADING");
+                insert.setLong(7, acquiredAt);
+                insert.setLong(8, acquiredAt);
+                try {
+                    return insert.executeUpdate() > 0;
+                } catch (SQLException duplicate) {
+                    if (isDuplicateKey(duplicate)) {
+                        return false;
+                    }
+                    throw duplicate;
+                }
+            }
+        }
+
+        private boolean touchSession(Connection connection, UUID playerId, String sessionId, String loadState, long touchedAt) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE lmcore_player_state_session SET load_state = ?, touched_at = ? " +
+                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ?")) {
+                statement.setString(1, loadState);
+                statement.setLong(2, touchedAt);
+                statement.setString(3, pluginKey);
+                statement.setString(4, stateKey());
+                statement.setString(5, playerId.toString());
+                statement.setString(6, sessionId);
+                return statement.executeUpdate() > 0;
+            }
+        }
+
+        private boolean leaseExpired(SessionRow current, long now) {
+            if (current == null) {
+                return true;
+            }
+            return current.touchedAt + Math.max(1000L, options.sessionLeaseMillis()) <= now;
+        }
+
+        private long currentRevision(Connection connection, UUID playerId) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT revision FROM lmcore_player_state_revision WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
+                statement.setString(1, pluginKey);
+                statement.setString(2, stateKey());
+                statement.setString(3, playerId.toString());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    return resultSet.next() ? resultSet.getLong(1) : 0L;
+                }
+            }
+        }
+
+        private String currentSessionId(Connection connection, UUID playerId) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT session_id FROM lmcore_player_state_session WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
+                statement.setString(1, pluginKey);
+                statement.setString(2, stateKey());
+                statement.setString(3, playerId.toString());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    return resultSet.next() ? resultSet.getString(1) : null;
+                }
+            }
+        }
+
+        private void upsertRevision(Connection connection, UUID playerId, long revision, String sessionId, long updatedAt) throws SQLException {
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE lmcore_player_state_revision SET revision = ?, updated_at = ?, updated_by_server = ?, updated_by_session = ? " +
+                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
+                update.setLong(1, revision);
+                update.setLong(2, updatedAt);
+                update.setString(3, serverIdentity.serverId());
+                update.setString(4, sessionId);
+                update.setString(5, pluginKey);
+                update.setString(6, stateKey());
+                update.setString(7, playerId.toString());
+                if (update.executeUpdate() > 0) {
+                    return;
+                }
+            }
+
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO lmcore_player_state_revision " +
+                            "(plugin_key, state_key, player_uuid, revision, updated_at, updated_by_server, updated_by_session) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                insert.setString(1, pluginKey);
+                insert.setString(2, stateKey());
+                insert.setString(3, playerId.toString());
+                insert.setLong(4, revision);
+                insert.setLong(5, updatedAt);
+                insert.setString(6, serverIdentity.serverId());
+                insert.setString(7, sessionId);
+                try {
+                    insert.executeUpdate();
+                } catch (SQLException duplicate) {
+                    if (!isDuplicateKey(duplicate)) {
+                        throw duplicate;
+                    }
+                    try (PreparedStatement retry = connection.prepareStatement(
+                            "UPDATE lmcore_player_state_revision SET revision = ?, updated_at = ?, updated_by_server = ?, updated_by_session = ? " +
+                                    "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
+                        retry.setLong(1, revision);
+                        retry.setLong(2, updatedAt);
+                        retry.setString(3, serverIdentity.serverId());
+                        retry.setString(4, sessionId);
+                        retry.setString(5, pluginKey);
+                        retry.setString(6, stateKey());
+                        retry.setString(7, playerId.toString());
+                        if (retry.executeUpdate() > 0) {
+                            return;
+                        }
+                    }
+                    throw new SQLException("Failed to upsert player-state revision after duplicate-key retry for "
+                            + pluginKey + "/" + stateKey() + "/" + playerId);
+                }
+            }
+        }
+
+        private void requestHandoff(UUID playerId, String ownerServerId) {
+            if (redis == null || !redis.enabled() || ownerServerId == null || ownerServerId.trim().isEmpty()) {
+                return;
+            }
+            Map<String, Object> payload = new LinkedHashMap<String, Object>();
+            payload.put("pluginKey", pluginKey);
+            payload.put("stateKey", stateKey());
+            payload.put("playerUuid", playerId.toString());
+            payload.put("requestedByServerId", serverIdentity.serverId());
+            payload.put("requestedAt", System.currentTimeMillis());
+            redis.publish(corePlugin, new RedisEventEnvelope(
+                    UUID.randomUUID().toString(),
+                    PLAYER_STATE_HANDOFF_TOPIC,
+                    serverIdentity.serverId(),
+                    ownerServerId,
+                    playerId.toString(),
+                    System.currentTimeMillis(),
+                    json.toJson(payload)
+            ));
+        }
+
+        private void sleepQuietly(long millis) {
+            try {
+                TimeUnit.MILLISECONDS.sleep(Math.max(1L, millis));
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private String coordinatorKey(DatabaseService database) {
+            String jdbcUrl = database == null ? "" : database.jdbcUrl();
+            String driver = database == null ? "" : database.driverClassName();
+            return jdbcUrl + "|" + driver;
+        }
+
+        private boolean isDuplicateKey(SQLException exception) {
+            SQLException current = exception;
+            while (current != null) {
+                String sqlState = current.getSQLState();
+                String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
+                if ("23505".equals(sqlState)
+                        || current.getErrorCode() == 1062
+                        || (current instanceof SQLIntegrityConstraintViolationException && message.contains("duplicate"))) {
+                    return true;
+                }
+                current = current.getNextException();
+            }
+            return false;
+        }
+
+        private final class ReleaseDeadline {
+            private final long deadlineNanos;
+            private final AtomicBoolean cancelled = new AtomicBoolean(false);
+
+            private ReleaseDeadline(long deadlineNanos) {
+                this.deadlineNanos = deadlineNanos;
+            }
+
+            private boolean active() {
+                return !cancelled.get() && !deadlineExpired(deadlineNanos);
+            }
+
+            private void cancel() {
+                cancelled.set(true);
+            }
+        }
+
+        private void rollbackQuietly(Connection connection) {
+            if (connection == null) {
+                return;
+            }
+            try {
+                connection.rollback();
+            } catch (SQLException ignored) {
+            }
+        }
+
+        private final class SessionRow {
+            private final String sessionId;
+            private final String ownerServerId;
+            private final String loadState;
+            private final long touchedAt;
+
+            private SessionRow(String sessionId, String ownerServerId, String loadState, long touchedAt) {
+                this.sessionId = sessionId;
+                this.ownerServerId = ownerServerId;
+                this.loadState = loadState;
+                this.touchedAt = touchedAt;
+            }
+        }
+    }
+
+    private interface TaskSupplier<R> {
+        R get() throws Exception;
+    }
+
+    private static final class Entry<T> {
+        private volatile PlayerStateLoadState loadState = PlayerStateLoadState.NOT_REQUESTED;
+        private volatile T snapshot;
+        private volatile String sessionId;
+        private volatile long revision;
+        private volatile boolean dirty;
+        private volatile boolean heartbeatPending;
+        private volatile String lastError;
+        private volatile CompletableFuture<PlayerStateLoadState> activeLoadFuture;
+    }
+}

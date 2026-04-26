@@ -1,0 +1,51 @@
+---
+title: Current Focus
+type: status
+repo: LmCore
+last_verified: 2026-04-25
+---
+
+# 当前默认关注点
+
+- `LmCore` 当前已经从“公共工具集合”扩展成“统一服务入口 + 轻量运维能力 + 跨服基础设施”。
+- `waterfall-bridge` 继续负责 `serverId / serverGroup` 的稳定识别，并承载玩家状态转服屏障；任何改动都要先评估下游插件兼容性。
+- `LmCore` 现已内建通用 `RedisEventService`，统一托管 Redis 连接、订阅、重连、主线程分发和 `/lmcore status` 可见性，但不承载任何业务 payload 语义。
+
+# 本轮稳定结论
+
+- 多服身份信息统一由 `ServerIdentityService` 提供：
+  - `serverId` 表示具体子服
+  - `serverGroup` 表示业务分组
+  - `serverDisplayName` 只做人类可读展示
+- Bukkit 侧已经同时暴露 `LmCoreApi` 与 PlaceholderAPI 入口，适合强依赖和弱依赖两类下游插件。
+- `LmCore` 已内建 `logs/` 目录日志清理：
+  - 只处理服务端根目录 `logs/` 的直接子文件
+  - 匹配 `*.log`、`*.log.gz`
+  - 排除 `latest.log` 和 `*.lck`
+- `LmCore` 已内建通用 Redis 事件层：
+  - 单频道、单信封、精确 `topic` 分发
+  - Redis I/O 在线程中处理，业务回调统一切回 Bukkit 主线程
+  - 下游插件只应自定义自己的 `topic + payloadJson`
+- 现有 `config.yml` 在插件启动和 `/lmcore reload` 时会自动补齐缺失默认项，但不会覆盖用户已有值。
+- 当前仓库的本地部署动作挂在 `mvn package`，不是 `mvn compile`。
+- 玩家状态跨服交接采用逻辑租约 + revision 校验 + handoff + Waterfall 转服前屏障，不使用长事务数据库锁。
+- Bukkit 1.12.2 plugin message channel 限制 20 字符，玩家状态转服屏障默认使用 `LmCorePS`，两端必须保持一致。
+- Waterfall 转服屏障只接受 `releaseAll(playerId, true, timeout)` 返回 true 作为放行条件；dirty 保存失败或源服无法删除 session 时必须取消本次转服。
+- 玩家状态转服请求复用 `server.proxy-bridge.shared-secret` / `listener.shared-secret` 做 HMAC 签名；后端 shared secret 为空时 Bukkit 屏障会禁用，避免客户端伪造 plugin message 触发 release。
+- 玩家状态后台执行器现在支持多 worker：同一玩家仍按 `playerOperations` 串行，不同玩家可并行，避免单个慢 MySQL 操作拖住全服状态任务。
+- 玩家状态框架会对通过它取得的 JDBC `Statement` / `PreparedStatement` 设置 `player-state.sql-query-timeout-seconds`，并把协调表显式建为 InnoDB，降低 MySQL 内部锁等待拖垮转服屏障的概率。
+
+# 当前最需要注意
+
+- 如果继续修改 `ServerIdentityService`、Redis 事件层、玩家状态同步或桥接协议，要先评估下游插件读取 `serverId / serverGroup / redis() / playerStates()` 的兼容面。
+- 如果继续改日志清理、Redis 配置或状态输出，默认要同步：
+  - `src/main/resources/config.yml`
+  - `/lmcore status` 输出
+  - `knowledge/03-build-and-verify.md`
+
+# 2026-04-25 补充
+- Waterfall bridge 新增 `/lmcorebridge`（别名 `/lmcb`）作为 bot/手测跨服辅助命令；`send` 仍走 `ServerConnectEvent.Reason.COMMAND`，会触发现有玩家状态转服屏障。
+- BC/Waterfall 跨服 smoke 入口固定为 `scripts/Invoke-WaterfallBridgeSmoke.ps1`；默认跑 bridge 测试，传入 `-PlayerName` 与 `-TargetServer` 后输出可给代理控制台或 bot 执行的跨服命令。
+- `scripts/Invoke-WaterfallBridgeSmoke.ps1 -UseTestCellBc` 会临时部署 `LmCore.jar` 到后端 test-cell、部署 Waterfall bridge 到 BC，并调用 BlackBoxPro 的 `Run-TestCellBcSmoke.ps1 -CrossServerCommandTemplate "lmcorebridge send {target}"` 做真实 bot 跨服链路。
+- 该 BC smoke 已在 2026-04-25 用 `cell-02 -> cell-03` 跑通：bot 执行 `lmcorebridge send cell-03` 后目标后端 relay 成功，脚本完成 stop / restore / release / 临时 jar 清理。
+- 收尾验证不能停在 `compile`，至少要确认 `mvn test`、`mvn package` 和本地插件目录产物。

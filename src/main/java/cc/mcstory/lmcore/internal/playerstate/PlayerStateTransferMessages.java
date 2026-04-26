@@ -1,0 +1,197 @@
+package cc.mcstory.lmcore.internal.playerstate;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+final class PlayerStateTransferMessages {
+    static final String DEFAULT_CHANNEL = "LmCorePS";
+    static final int MAGIC = 0x4C4D5053;
+    static final byte VERSION = 2;
+    static final String OP_PREPARE_TRANSFER = "prepare-transfer";
+    static final String OP_PREPARE_TRANSFER_RESULT = "prepare-transfer-result";
+
+    private PlayerStateTransferMessages() {
+    }
+
+    static PrepareTransferRequest readPrepareRequest(byte[] payload, String sharedSecret) throws IOException {
+        String normalizedSecret = trimToEmpty(sharedSecret);
+        if (normalizedSecret.isEmpty()) {
+            throw new IOException("transfer shared secret is empty");
+        }
+        DataInputStream input = new DataInputStream(new ByteArrayInputStream(payload));
+        int magic = input.readInt();
+        if (magic != MAGIC) {
+            throw new IOException("unexpected transfer message magic");
+        }
+        byte version = input.readByte();
+        if (version != VERSION) {
+            throw new IOException("unsupported transfer message version " + version);
+        }
+        String operation = input.readUTF();
+        if (!OP_PREPARE_TRANSFER.equals(operation)) {
+            throw new IOException("unsupported transfer message operation " + operation);
+        }
+        String requestId = input.readUTF();
+        String playerUuid = input.readUTF();
+        String playerName = input.readUTF();
+        String sourceServerId = input.readUTF();
+        String targetServerId = input.readUTF();
+        long requestedAt = input.readLong();
+        int timeoutMillis = input.readInt();
+        String authToken = input.readUTF();
+        String expectedToken = prepareAuthToken(
+                normalizedSecret,
+                requestId,
+                playerUuid,
+                playerName,
+                sourceServerId,
+                targetServerId,
+                requestedAt,
+                timeoutMillis
+        );
+        if (!MessageDigest.isEqual(bytes(authToken), bytes(expectedToken))) {
+            throw new IOException("invalid transfer auth token");
+        }
+        return new PrepareTransferRequest(
+                requestId,
+                playerUuid,
+                playerName,
+                sourceServerId,
+                targetServerId,
+                requestedAt,
+                timeoutMillis
+        );
+    }
+
+    static byte[] writePrepareResult(String requestId,
+                                     String playerUuid,
+                                     boolean success,
+                                     String code,
+                                     String message) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream output = new DataOutputStream(bytes);
+        output.writeInt(MAGIC);
+        output.writeByte(VERSION);
+        output.writeUTF(OP_PREPARE_TRANSFER_RESULT);
+        output.writeUTF(nullToEmpty(requestId));
+        output.writeUTF(nullToEmpty(playerUuid));
+        output.writeBoolean(success);
+        output.writeUTF(nullToEmpty(code));
+        output.writeUTF(nullToEmpty(message));
+        output.writeLong(System.currentTimeMillis());
+        output.flush();
+        return bytes.toByteArray();
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static String prepareAuthToken(String sharedSecret,
+                                           String requestId,
+                                           String playerUuid,
+                                           String playerName,
+                                           String sourceServerId,
+                                           String targetServerId,
+                                           long requestedAt,
+                                           int timeoutMillis) throws IOException {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(bytes(sharedSecret), "HmacSHA256"));
+            update(mac, requestId);
+            update(mac, playerUuid);
+            update(mac, playerName);
+            update(mac, sourceServerId);
+            update(mac, targetServerId);
+            update(mac, String.valueOf(requestedAt));
+            update(mac, String.valueOf(timeoutMillis));
+            return hex(mac.doFinal());
+        } catch (Exception exception) {
+            IOException ioException = new IOException("failed to sign transfer request");
+            ioException.initCause(exception);
+            throw ioException;
+        }
+    }
+
+    private static void update(Mac mac, String value) {
+        mac.update(bytes(value));
+        mac.update((byte) 0);
+    }
+
+    private static byte[] bytes(String value) {
+        return nullToEmpty(value).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder builder = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            builder.append(String.format("%02x", value & 0xff));
+        }
+        return builder.toString();
+    }
+
+    static final class PrepareTransferRequest {
+        private final String requestId;
+        private final String playerUuid;
+        private final String playerName;
+        private final String sourceServerId;
+        private final String targetServerId;
+        private final long requestedAt;
+        private final int timeoutMillis;
+
+        private PrepareTransferRequest(String requestId,
+                                       String playerUuid,
+                                       String playerName,
+                                       String sourceServerId,
+                                       String targetServerId,
+                                       long requestedAt,
+                                       int timeoutMillis) {
+            this.requestId = requestId;
+            this.playerUuid = playerUuid;
+            this.playerName = playerName;
+            this.sourceServerId = sourceServerId;
+            this.targetServerId = targetServerId;
+            this.requestedAt = requestedAt;
+            this.timeoutMillis = timeoutMillis;
+        }
+
+        String requestId() {
+            return requestId;
+        }
+
+        String playerUuid() {
+            return playerUuid;
+        }
+
+        String playerName() {
+            return playerName;
+        }
+
+        String sourceServerId() {
+            return sourceServerId;
+        }
+
+        String targetServerId() {
+            return targetServerId;
+        }
+
+        long requestedAt() {
+            return requestedAt;
+        }
+
+        int timeoutMillis() {
+            return timeoutMillis;
+        }
+    }
+}

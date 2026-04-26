@@ -1,0 +1,171 @@
+# LmCore 默认配置
+# 修改后执行 `/lmcore reload` 重载。
+# 数据库支持多 profile：
+# 1. 共享单库：只配置 `database.default.*`
+# 2. 按插件分库：在 `database.plugins.<PluginName>.*` 下覆盖
+# 3. 兼容旧版：如果仍在使用顶层 database.host/port/...，LmCore 会继续读取并提示迁移
+
+server:
+  # 当前服务器唯一 ID，建议只使用英文、数字、下划线和短横线。
+  id: "default"
+  # 当前服务器所属业务分组。启用 Waterfall 桥接后，会优先使用代理端返回的分组。
+  group: "default"
+  # 人类可读名称，会显示在 `/lmcore status` 和诊断输出中。
+  display-name: "默认服务器"
+  proxy-bridge:
+    # 是否启用 Waterfall 桥接。启用后，LmCore 会在无玩家时向代理查询当前子服名。
+    enabled: false
+    # Waterfall 端桥接插件监听地址。
+    host: "127.0.0.1"
+    port: 19132
+    # 必须与 Waterfall 端一致。不要提交真实密钥。
+    shared-secret: ""
+    connect-timeout-ms: 3000
+    read-timeout-ms: 3000
+    # 定时向代理刷新一次，单位秒。桥接异常时会保留上一次成功结果或本地 fallback。
+    refresh-interval-seconds: 60
+    # 开启后 display-name 也会直接跟随 Waterfall 子服名。
+    sync-display-name-with-proxy-id: false
+
+database:
+  # 默认数据库 profile。
+  # 没有显式配置 `plugins.<PluginName>` 时，业务插件会自动回退到这里。
+  default:
+    # 是否启用数据库。
+    enabled: false
+    # driver:
+    # - auto: 优先 legacy 驱动，再尝试 mysql cj 驱动
+    # - legacy: 强制 com.mysql.jdbc.Driver
+    # - cj / mysql8: 强制 com.mysql.cj.jdbc.Driver
+    # - 也可以直接填写完整驱动类名
+    driver: "auto"
+    host: "127.0.0.1"
+    port: 3306
+    database: "minecraft"
+    username: "root"
+    password: ""
+    # 兼容 1.12.2 常见 legacy 驱动的默认参数。
+    params: "useSSL=false&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+    pool:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout-ms: 10000
+      idle-timeout-ms: 600000
+      max-lifetime-ms: 1800000
+      # 大于 0 时启用连接泄漏检测，排查完成建议改回 0。
+      leak-detection-threshold-ms: 0
+
+  # 可选的插件专属 profile。
+  # 每个 profile 默认继承 database.default，只需覆盖有差异的字段。
+  plugins:
+    # LmAiSupport:
+    #   database: "lmaisupport"
+    # LmAuditWatch:
+    #   database: "audit_watch"
+
+ai:
+  # 是否启用 OpenAI-compatible AI 服务。
+  enabled: false
+  # 兼容 OpenAI 接口的基础地址，通常以 /v1 结尾。
+  base-url: "https://api.openai.com/v1"
+  api-key: ""
+  model: "gpt-4o-mini"
+  # 支持：
+  # - chat_completions
+  # - responses
+  wire-api: "chat_completions"
+  # Responses API 下可选，按原样透传到 reasoning.effort。
+  reasoning-effort: ""
+  # 某些上游会拦截默认 Java User-Agent，可按需改成服务端常见标识。
+  user-agent: "okhttp/4.12.0"
+  timeout-ms: 30000
+  temperature: 0.2
+  max-tokens: 800
+
+chat:
+  player-chat:
+    # 是否启用 PlayerChat 事件适配。
+    enabled: true
+  bukkit-fallback:
+    # 没有 PlayerChat 时是否回退到 Bukkit AsyncPlayerChatEvent。
+    enabled: true
+
+player-currency:
+  # 是否启用 PlayerCurrency 兼容。
+  enabled: true
+  default-source: "LmCore"
+  default-reason: "LmCore"
+
+economy:
+  # 是否启用统一经济服务。
+  enabled: true
+  # 支持：
+  # - vault
+  # - player_points
+  # - player_currency:<货币类型>
+  default-provider: "vault"
+  aliases:
+    money: "vault"
+    points: "player_points"
+
+placeholder:
+  # PlaceholderAPI 是 LmCore 的硬依赖，这里只控制是否对外提供解析服务。
+  enabled: true
+
+compat:
+  # ActionBar 不可用时是否回退为普通聊天消息。
+  actionbar-fallback-to-chat: true
+
+items:
+  # 1.12.2 推荐 THIN_GLASS，1.13+ 可改为 GRAY_STAINED_GLASS_PANE。
+  default-empty-slot-material: "THIN_GLASS"
+
+messages:
+  # 命令与服务输出前缀，支持 & 颜色代码。
+  prefix: "&8[&bLmCore&8] &r"
+
+diagnostics:
+  # 启动时是否把依赖与兼容诊断输出到控制台。
+  log-on-start: true
+
+redis:
+  # 是否启用 Redis 通用事件总线。
+  enabled: false
+  # Redis 服务器地址。
+  host: "127.0.0.1"
+  port: 6379
+  database: 0
+  # 如果使用 ACL，在这里配置用户名和密码。
+  username: ""
+  password: ""
+  ssl: false
+  # 所有通用事件共享的单一 Redis channel。
+  channel: "lmcore:events"
+  connect-timeout-ms: 3000
+  reconnect-delay-millis: 5000
+
+player-state:
+  # 新服等待旧服 flush/release 的最长时间，单位毫秒。
+  handoff-wait-ms: 5000
+  # 活跃会话租约超时时间，旧服崩溃或 Redis 不可用时由它决定何时允许接管。
+  session-lease-ms: 60000
+  # 玩家状态后台工作线程数；同一玩家仍会串行，不同玩家可并行避免单个慢 SQL 拖住全服。
+  worker-threads: 2
+  # 玩家状态内部 SQL 的单语句超时，单位秒；0 表示交给 JDBC 驱动默认值。
+  sql-query-timeout-seconds: 5
+  # 玩家 quit/kick 时异步 flush/release 的等待时间，单位毫秒。
+  disconnect-release-timeout-ms: 5000
+  proxy-transfer-barrier:
+    # 启用后，Waterfall 转服前会先要求源服释放玩家状态，失败则取消本次转服。
+    # 请求认证复用 server.proxy-bridge.shared-secret；为空时屏障会自动禁用。
+    enabled: true
+    timeout-ms: 5000
+    # Bukkit 1.12.2 plugin message channel 最多 20 字符，保持 Waterfall 端一致。
+    channel: "LmCorePS"
+    fail-message: "&c角色数据正在保存，请稍后再试。"
+
+log-cleanup:
+  # 是否自动清理服务端根目录 logs 下的过期日志。
+  enabled: true
+  retention-days: 15
+  interval-hours: 24
