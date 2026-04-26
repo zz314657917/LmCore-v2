@@ -41,12 +41,14 @@ V2 要解决 V1 仍然难以彻底规避的跨服时间差问题：代理超时�
 
 ## Phase 1: lease_epoch fencing
 
+- 状态：已实现，2026-04-26 验证通过。
 - 建表包含 `lease_epoch`。
 - 旧表自动补列。
 - `Entry` 与 `SessionRow` 记录 epoch。
 - `tryAcquireSession` 接管时递增 epoch。
 - `touchSession`、`heartbeatNow`、`releaseNow` 带 epoch 条件。
 - `saveNow` 校验 session 与 epoch，成功保存后保留当前 epoch。
+- 已验证旧 source 在 target 接管后无法继续 save、heartbeat 或 release 掉新 session。
 
 ## Phase 2: transfer intent table
 

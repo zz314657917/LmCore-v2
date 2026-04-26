@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: planning
+status: phase1-implemented
 last_verified: 2026-04-26
 ---
 
@@ -25,14 +25,29 @@ last_verified: 2026-04-26
 5. Phase 5：Waterfall/Bukkit plugin message 协议升级到 intent mode，保留 HMAC 和 source sender 校验。
 6. Phase 6：补 transfer reaper、诊断输出、配置项和 BC smoke 验证。
 
-# 当前下一步
+# 当前状态
 
-从 Phase 1 开始实现 `lease_epoch` fencing。该阶段必须独立通过玩家状态测试，即使后续 transfer intent 暂停，也要能单独提升 V1 基线安全性。
+Phase 1 `lease_epoch` fencing 已实现并通过验证。实施计划保留在：
 
-# 关键验收
+- `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
-- 旧服后台迟到 `save` / `release` / `heartbeat` 在 `lease_epoch` 过期后不能覆盖或删除新 session。
-- target 接管后 source 旧 entry 应进入 `STALE` 或返回 false，不继续对外宣称 READY。
-- 旧库自动补 `lease_epoch` 列，新库建表直接包含该列。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test` 通过。
-- `mvn test` 与 `mvn -f waterfall-bridge/pom.xml test` 通过。
+本阶段只覆盖 `lease_epoch` fencing，没有实现 transfer intent 或桥接协议改造。
+
+# Phase 1 关键验收
+
+- 新库建表直接包含 `lease_epoch BIGINT NOT NULL DEFAULT 0`：已完成。
+- 旧库自动补 `lease_epoch` 列，重复列异常安全忽略：已完成。
+- target 接管 source session 时 `lease_epoch` 单调递增：已完成。
+- source 旧 entry 在 target 接管后执行 `save` 返回 `STALE_SESSION`，不写业务表：已完成。
+- source 旧 entry 在 target 接管后执行 `heartbeat` 标记 `STALE`：已完成。
+- source 旧 entry 在 target 接管后执行 `release` 返回 `false`，不能删除 target session：已完成。
+
+# 验证记录
+
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，28 tests。
+- `mvn test`：通过，44 tests。
+- `mvn -f waterfall-bridge/pom.xml test`：通过，9 tests。
+
+# 下一步
+
+进入 Phase 2：新增 `lmcore_player_state_transfer` intent 表与内部 create/read/update 模型。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

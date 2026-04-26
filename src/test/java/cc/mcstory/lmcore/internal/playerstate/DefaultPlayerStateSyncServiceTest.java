@@ -130,6 +130,36 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void targetTakeoverIncrementsLeaseEpoch() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L, 10L, 500L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        long firstEpoch = readLeaseEpoch(PLAYER_ID);
+        backdateSessionTouchedAt(PLAYER_ID, System.currentTimeMillis() - 10_000L);
+
+        assertEquals(PlayerStateLoadState.READY, handleB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        assertTrue("takeover should increment lease_epoch", readLeaseEpoch(PLAYER_ID) > firstEpoch);
+        assertEquals("server-b", readSessionOwner(PLAYER_ID));
+    }
+
+    @Test
     public void remoteSaveMarksOtherHandleStaleWhenRedisEnabled() throws Exception {
         DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
                 fakePlugin("LmCoreA"),
@@ -364,6 +394,38 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void oldSourceReleaseAfterTakeoverCannotDeleteTargetSession() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L, 10L, 500L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        backdateSessionTouchedAt(PLAYER_ID, System.currentTimeMillis() - 10_000L);
+        assertEquals(PlayerStateLoadState.READY, handleB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        String targetSessionId = readSessionId(PLAYER_ID);
+
+        assertTrue(!serverA.releaseAll(PLAYER_ID, false, 5000L));
+
+        assertEquals(targetSessionId, readSessionId(PLAYER_ID));
+        assertEquals("server-b", readSessionOwner(PLAYER_ID));
+        assertEquals(PlayerStateLoadState.STALE, handleA.loadState(PLAYER_ID));
+    }
+
+    @Test
     public void slowPlayerLoadDoesNotBlockUnrelatedPlayer() throws Exception {
         CountDownLatch firstLoadStarted = new CountDownLatch(1);
         CountDownLatch releaseFirstLoad = new CountDownLatch(1);
@@ -452,6 +514,36 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void oldSourceHeartbeatAfterTakeoverMarksEntryStale() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L, 10L, 500L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        backdateSessionTouchedAt(PLAYER_ID, System.currentTimeMillis() - 10_000L);
+        assertEquals(PlayerStateLoadState.READY, handleB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        serverA.heartbeatAllSessions();
+
+        waitForLoadState(handleA, PLAYER_ID, PlayerStateLoadState.STALE);
+        assertEquals("server-b", readSessionOwner(PLAYER_ID));
+    }
+
+    @Test
     public void remoteLoadFailsWhenActiveOwnerDoesNotAcknowledgeHandoff() throws Exception {
         DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
                 fakePlugin("LmCoreA"),
@@ -507,6 +599,39 @@ public class DefaultPlayerStateSyncServiceTest {
         handleA.setSnapshot(PLAYER_ID, oldUpdate);
         assertEquals(PlayerStateSaveResult.STALE_SESSION, handleA.save(PLAYER_ID).get(5, TimeUnit.SECONDS));
         assertEquals(PlayerStateLoadState.STALE, handleA.loadState(PLAYER_ID));
+    }
+
+    @Test
+    public void oldSourceSaveAfterTakeoverReturnsStaleSession() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L, 10L, 500L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        backdateSessionTouchedAt(PLAYER_ID, System.currentTimeMillis() - 10_000L);
+        assertEquals(PlayerStateLoadState.READY, handleB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        Map<String, Integer> oldUpdate = new HashMap<String, Integer>();
+        oldUpdate.put("epoch-stale-save", 301);
+        handleA.setSnapshot(PLAYER_ID, oldUpdate);
+
+        assertEquals(PlayerStateSaveResult.STALE_SESSION, handleA.save(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        assertEquals(PlayerStateLoadState.STALE, handleA.loadState(PLAYER_ID));
+        assertEquals(-1, readLevel("epoch-stale-save"));
     }
 
     @Test
@@ -619,6 +744,60 @@ public class DefaultPlayerStateSyncServiceTest {
 
         UUID secondPlayer = UUID.fromString("00000000-0000-0000-0000-000000000124");
         assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(secondPlayer).get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void coordinatorSessionTableIncludesLeaseEpoch() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        assertTrue("new session should start with a positive lease epoch", readLeaseEpoch(PLAYER_ID) > 0L);
+    }
+
+    @Test
+    public void oldCoordinatorSessionTableIsMigratedWithLeaseEpoch() throws Exception {
+        String oldJdbcUrl = "jdbc:h2:mem:playerstate-old-" + System.nanoTime() + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        initializeSkillLevelTable(oldJdbcUrl);
+        try (Connection conn = DriverManager.getConnection(oldJdbcUrl);
+             Statement statement = conn.createStatement()) {
+            statement.execute("CREATE TABLE lmcore_player_state_session (" +
+                    "plugin_key VARCHAR(64) NOT NULL," +
+                    "state_key VARCHAR(64) NOT NULL," +
+                    "player_uuid VARCHAR(36) NOT NULL," +
+                    "session_id VARCHAR(36) NOT NULL," +
+                    "owner_server_id VARCHAR(64) NOT NULL," +
+                    "load_state VARCHAR(16) NOT NULL," +
+                    "acquired_at BIGINT NOT NULL," +
+                    "touched_at BIGINT NOT NULL," +
+                    "PRIMARY KEY (plugin_key, state_key, player_uuid))");
+        }
+        DatabaseRegistryService oldRegistry = new SingleServiceDatabaseRegistry(new TestDatabaseService(oldJdbcUrl, true));
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                oldRegistry,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
     }
 
     @Test
@@ -804,6 +983,39 @@ public class DefaultPlayerStateSyncServiceTest {
                 return resultSet.next() ? resultSet.getString(1) : null;
             }
         }
+    }
+
+    private long readLeaseEpoch(UUID playerId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT lease_epoch FROM lmcore_player_state_session WHERE player_uuid = ?")) {
+            statement.setString(1, playerId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getLong(1) : -1L;
+            }
+        }
+    }
+
+    private String readSessionOwner(UUID playerId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT owner_server_id FROM lmcore_player_state_session WHERE player_uuid = ?")) {
+            statement.setString(1, playerId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getString(1) : null;
+            }
+        }
+    }
+
+    private void waitForLoadState(PlayerStateHandle<?> handle, UUID playerId, PlayerStateLoadState expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (handle.loadState(playerId) == expected) {
+                return;
+            }
+            Thread.sleep(25L);
+        }
+        assertEquals(expected, handle.loadState(playerId));
     }
 
     private org.bukkit.plugin.Plugin fakePlugin(final String name) {
