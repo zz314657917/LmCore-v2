@@ -40,7 +40,7 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：把“源服慢、代理超时、目标抢跑、源服崩溃、第三服误接管”变成可重复脚本，而不是只靠人工撞。
 
-状态：已开始，2026-04-26。`scripts/Invoke-WaterfallBridgeSmoke.ps1` 已接入 `-Scenario success|source-timeout|target-wrong-server` 和 `-Json` 汇总输出；`source-timeout` 当前通过 test-cell 临时 channel mismatch 模拟“源服不回 ack”，不向生产配置开放慢 store 或故障注入开关。真实 `success` 和 `source-timeout` 已跑通，wrapper 以 Waterfall 日志确认目标连接或 `blocked transfer ... source server did not acknowledge`，避免 BlackBoxPro target relay 在失败场景误判成功。`target-wrong-server` 已显式接入为 synthetic/unit-covered 场景，因为真实 BC 命令路径不会自然生成“intent target 与 connect target 不一致”的流量；脚本会运行 `DefaultPlayerStateSyncServiceTest#wrongTargetCannotConsumePreparedTransferIntent` 并输出 `observedState=unit-covered`。剩余 `source-crash-after-ready`、`multi-handle` 仍待后续扩展。
+状态：已接入首批场景，2026-04-26。`scripts/Invoke-WaterfallBridgeSmoke.ps1` 已接入 `-Scenario success|source-timeout|target-wrong-server|source-crash-after-ready|multi-handle` 和 `-Json` 汇总输出；`source-timeout` 当前通过 test-cell 临时 channel mismatch 模拟“源服不回 ack”，不向生产配置开放慢 store 或故障注入开关。真实 `success` 和 `source-timeout` 已跑通，wrapper 以 Waterfall 日志确认目标连接或 `blocked transfer ... source server did not acknowledge`，避免 BlackBoxPro target relay 在失败场景误判成功。`target-wrong-server`、`source-crash-after-ready`、`multi-handle` 已显式接入为 synthetic/unit-covered 场景：真实 BC 命令路径无法自然构造 wrong-target，无法安全暂停在 `TRANSFER_READY` 后再杀源服，test-cell runtime 也不注册多 handle；脚本会运行对应 `DefaultPlayerStateSyncServiceTest` 并输出 `observedState=unit-covered`。
 
 建议实现：
 
@@ -48,8 +48,8 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
   - `success`：当前真实 BC 跨服成功链路。已接入。
   - `source-timeout`：source prepare 超过代理 timeout，代理取消转服，source 不应迟到删 session。已接入并通过真实 test-cell 验证。
   - `target-wrong-server`：intent 指向 A，B 服加载应 fail-closed。已接入为 synthetic/unit-covered，不误称真实 BC runtime 覆盖。
-  - `source-crash-after-ready`：source 标 `TRANSFER_READY` 后停止，target 可按 intent 接管。
-  - `multi-handle`：同一次代理 transfer 覆盖多个 state handle。
+  - `source-crash-after-ready`：source 标 `TRANSFER_READY` 后停止，target 可按 intent 接管。已接入为 synthetic/unit-covered。
+  - `multi-handle`：同一次代理 transfer 覆盖多个 state handle。已接入为 synthetic/unit-covered。
 - 测试侧增加可控慢 store 或 hook，不在生产配置里开放危险注入。
 
 验收：

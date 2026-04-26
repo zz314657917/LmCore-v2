@@ -27,7 +27,7 @@ last_verified: 2026-04-26
 
 # 当前状态
 
-Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 8 已开始扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出，当前已覆盖 `success`、`source-timeout`、`target-wrong-server`。Phase 1 实施计划保留在：
+Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 8 已扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出，当前已覆盖 `success`、`source-timeout`、`target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 1 实施计划保留在：
 
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
@@ -91,15 +91,16 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：第一次因 test-cell 租约占用返回 `ok=false`；修正脚本配置注入和 BC 日志判据后已通过，输出 `ok=true`、`observedState=transfer-cancelled`、`cleanup.deploymentRestored=true`。关键证据：source 后端启动为 `channel=LmCoreNoAck`，Waterfall 日志包含 `blocked transfer ... source server did not acknowledge`，且阻断后没有 `ServerConnector [cell-03] has connected`。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：再次通过，新增覆盖 `target-wrong-server` dry-run JSON 契约和非 dry-run unit-backed JSON 契约。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -Scenario target-wrong-server -Json -PlayerName Bot -TargetServer cell-03`：通过，输出纯 JSON，`ok=true`、`expectedOutcome=target-load-failed`、`observedState=unit-covered`，并运行 `DefaultPlayerStateSyncServiceTest#wrongTargetCannotConsumePreparedTransferIntent`。该场景显式标记 `synthetic=true`，因为真实 BC 命令路径不会自然生成 intent target 与 connect target 不一致的流量。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：再次通过，新增覆盖 `source-crash-after-ready` 与 `multi-handle` 的 dry-run JSON 契约和非 dry-run unit-backed JSON 契约；三个 unit-backed 场景都会在非 dry-run 下运行对应 `DefaultPlayerStateSyncServiceTest`。
 
 # 下一步
 
 已提交基线：`68d5691 实现玩家状态 V2 transfer intent 接管链路`。
 
-Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。Phase 8 已开始：`Invoke-WaterfallBridgeSmoke.ps1` 支持 `-Scenario success|source-timeout|target-wrong-server` 与 `-Json` 输出；`source-timeout` 用 test-cell 临时 channel mismatch 模拟源服无 ack，避免在生产配置中加入危险故障注入。真实 `success` 与 `source-timeout` 均已跑通，wrapper 以 Waterfall 日志确认目标连接或阻断，避免 BlackBoxPro relay 在失败场景误判成功；`target-wrong-server` 因真实 BC 路径无法自然构造 mismatch，已作为 synthetic/unit-covered 场景接入。
+Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。Phase 8 已开始：`Invoke-WaterfallBridgeSmoke.ps1` 支持 `-Scenario success|source-timeout|target-wrong-server|source-crash-after-ready|multi-handle` 与 `-Json` 输出；`source-timeout` 用 test-cell 临时 channel mismatch 模拟源服无 ack，避免在生产配置中加入危险故障注入。真实 `success` 与 `source-timeout` 均已跑通，wrapper 以 Waterfall 日志确认目标连接或阻断，避免 BlackBoxPro relay 在失败场景误判成功；其余三个因真实 BC 路径无法安全自然构造，已作为 synthetic/unit-covered 场景接入。
 
 后续硬化计划见：
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-下一步扩展 `source-crash-after-ready`、`multi-handle`。Phase 7 剩余项：proxy barrier shared-secret 状态目前在 reload/deps 诊断中，后续可再合入 `/lmcore status` 总览。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步优先做 Phase 9 MySQL schema inspect / auto-migrate 护栏，或把 proxy barrier shared-secret 状态合入 `/lmcore status` 总览。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

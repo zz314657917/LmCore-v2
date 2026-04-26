@@ -9,7 +9,7 @@ param(
     [switch]$DryRun,
     [switch]$KeepDeployment,
     [switch]$Json,
-    [ValidateSet("success", "source-timeout", "target-wrong-server")]
+    [ValidateSet("success", "source-timeout", "target-wrong-server", "source-crash-after-ready", "multi-handle")]
     [string]$Scenario = "success",
     [string]$BlackBoxProRoot = "F:/mcplugins/BlackBoxPro-dev-2.0",
     [string]$BcConfigPath = "",
@@ -36,19 +36,31 @@ $BcLatestLogPath = $null
 $ScenarioBackendNoAckChannel = "LmCoreNoAck"
 $ScenarioProxyChannel = "LmCorePS"
 $ScenarioProxyTimeoutMs = if ($Scenario -eq "source-timeout") { 1000 } else { 5000 }
-$ScenarioUnitTest = if ($Scenario -eq "target-wrong-server") { "DefaultPlayerStateSyncServiceTest#wrongTargetCannotConsumePreparedTransferIntent" } else { "" }
+$ScenarioExpectedOutcome = switch ($Scenario) {
+    "source-timeout" { "transfer-cancelled" }
+    "target-wrong-server" { "target-load-failed" }
+    "source-crash-after-ready" { "transfer-succeeded-from-ready-intent" }
+    "multi-handle" { "all-handles-committed" }
+    default { "transfer-succeeded" }
+}
+$ScenarioUnitTest = switch ($Scenario) {
+    "target-wrong-server" { "DefaultPlayerStateSyncServiceTest#wrongTargetCannotConsumePreparedTransferIntent" }
+    "source-crash-after-ready" { "DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferIntentAndCommitsIt" }
+    "multi-handle" { "DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferForMultipleStateHandles" }
+    default { "" }
+}
+$ScenarioUnitReason = switch ($Scenario) {
+    "target-wrong-server" { "BC connect flow cannot naturally create an intent target that differs from the target server without a production-only fault hook." }
+    "source-crash-after-ready" { "BC connect flow cannot pause after source marks TRANSFER_READY and before proxy connects without a production-only fault hook." }
+    "multi-handle" { "The test-cell runtime does not register multiple independent player-state handles, so multi-handle transfer correctness is covered at the service layer." }
+    default { "" }
+}
 $SmokeResult = [ordered]@{
     ok = $false
     scenario = $Scenario
     source = $DefaultBackendId
     target = if ([string]::IsNullOrWhiteSpace($TargetServer)) { $TargetBackendId } else { $TargetServer }
-    expectedOutcome = if ($Scenario -eq "source-timeout") {
-        "transfer-cancelled"
-    } elseif ($Scenario -eq "target-wrong-server") {
-        "target-load-failed"
-    } else {
-        "transfer-succeeded"
-    }
+    expectedOutcome = $ScenarioExpectedOutcome
     observedState = $null
     cleanup = [ordered]@{
         deploymentRestored = $null
@@ -516,7 +528,7 @@ try {
         $SmokeResult.details.synthetic = $true
         $SmokeResult.details.coverage = "unit-test"
         $SmokeResult.details.unitTest = $ScenarioUnitTest
-        $SmokeResult.details.reason = "BC connect flow cannot naturally create an intent target that differs from the target server without a production-only fault hook."
+        $SmokeResult.details.reason = $ScenarioUnitReason
         if ($UseTestCellBc) {
             $SmokeResult.details.useTestCellBcSkipped = $true
         }
@@ -592,6 +604,10 @@ try {
         Write-SmokeHost "[LmCore] Scenario source-timeout: source backend deliberately does not receive the prepare message; proxy should cancel transfer."
     } elseif ($Scenario -eq "target-wrong-server") {
         Write-SmokeHost "[LmCore] Scenario target-wrong-server: covered by unit test because real BC routing cannot naturally mismatch intent target and connect target."
+    } elseif ($Scenario -eq "source-crash-after-ready") {
+        Write-SmokeHost "[LmCore] Scenario source-crash-after-ready: covered by unit test because real BC routing cannot safely pause after TRANSFER_READY without a fault hook."
+    } elseif ($Scenario -eq "multi-handle") {
+        Write-SmokeHost "[LmCore] Scenario multi-handle: covered by unit test because test-cell runtime does not register multiple independent player-state handles."
     } else {
         Write-SmokeHost "[LmCore] Expected result: transfer succeeds only after source Bukkit prepares player-state transfer intent."
     }
