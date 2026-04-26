@@ -784,13 +784,128 @@ public class DefaultPlayerStateSyncServiceTest {
             ));
         }
 
-        assertEquals(1, service.reapExpiredTransfers());
+        assertEquals(1, service.runTransferReaper());
 
         assertEquals(PlayerStateTransferIntentStore.STATE_EXPIRED, readTransferIntentState(expiredTransferId));
         assertEquals(PlayerStateTransferIntentStore.STATE_READY, readTransferIntentState(readyTransferId));
         String status = service.statusLines().toString();
         assertTrue(status.contains("Transfer intents: REQUESTED=0, READY=1, COMMITTED=0, FAILED=0, EXPIRED=1"));
         assertTrue(status.contains("last-expired=1"));
+    }
+
+    @Test
+    public void playerStatusLinesIncludeLocalAndDatabaseSession() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> dirtySnapshot = new HashMap<String, Integer>();
+        dirtySnapshot.put("diagnostics", 9);
+        handle.setSnapshot(PLAYER_ID, dirtySnapshot);
+
+        String lines = service.playerStatusLines(PLAYER_ID).toString();
+
+        assertTrue(lines.contains("LmSkillView/skill-upgrade-levels"));
+        assertTrue(lines.contains("local=READY"));
+        assertTrue(lines.contains("dirty=true"));
+        assertTrue(lines.contains("db-owner=server-a"));
+        assertTrue(lines.contains("db-state=READY"));
+        assertTrue(lines.contains("db-epoch="));
+    }
+
+    @Test
+    public void playerTransferLinesListRecentTransferIntents() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+        String transferId = "00000000-0000-0000-0000-00000000aa31";
+        try (Connection connection = DriverManager.getConnection(jdbcUrl)) {
+            PlayerStateTransferIntentStore.create(connection, new PlayerStateTransferIntent(
+                    "LmSkillView",
+                    "skill-upgrade-levels",
+                    transferId,
+                    PLAYER_ID,
+                    "server-a",
+                    "server-b",
+                    PlayerStateTransferIntentStore.STATE_READY,
+                    "token-diagnostics",
+                    100L,
+                    System.currentTimeMillis() + 60_000L,
+                    150L,
+                    null,
+                    null
+            ));
+        }
+
+        String lines = service.playerTransferLines(PLAYER_ID, 5).toString();
+
+        assertTrue(lines.contains("plugin=LmSkillView"));
+        assertTrue(lines.contains("state-key=skill-upgrade-levels"));
+        assertTrue(lines.contains("transfer=" + transferId));
+        assertTrue(lines.contains("target=server-b"));
+        assertTrue(lines.contains("state=READY"));
+    }
+
+    @Test
+    public void statusLinesWarnWhenSqlTimeoutDisabledAndOpenTransferIsOld() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("player-state.sql-query-timeout-seconds", 0);
+        service.reload(config);
+        service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+        try (Connection connection = DriverManager.getConnection(jdbcUrl)) {
+            PlayerStateTransferIntentStore.create(connection, new PlayerStateTransferIntent(
+                    "LmSkillView",
+                    "skill-upgrade-levels",
+                    "00000000-0000-0000-0000-00000000aa32",
+                    PLAYER_ID,
+                    "server-a",
+                    "server-b",
+                    PlayerStateTransferIntentStore.STATE_READY,
+                    "token-risk",
+                    System.currentTimeMillis() - 120_000L,
+                    System.currentTimeMillis() + 60_000L,
+                    System.currentTimeMillis() - 110_000L,
+                    null,
+                    null
+            ));
+        }
+
+        service.runTransferReaper();
+        String status = service.statusLines().toString();
+
+        assertTrue(status.contains("风险提示:"));
+        assertTrue(status.contains("SQL_TIMEOUT_DISABLED"));
+        assertTrue(status.contains("OPEN_TRANSFER_OLDEST_MS="));
     }
 
     @Test

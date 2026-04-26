@@ -248,7 +248,81 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         lines.add("Redis 广播 topic: " + PLAYER_STATE_TOPIC + ", handoff-topic: " + PLAYER_STATE_HANDOFF_TOPIC
                 + ", service=" + (redis == null ? "missing" : redis.statusMessage()));
         lines.add("Transfer intents: " + transferDiagnostics.describe());
+        lines.add("风险提示: " + riskSummary());
         return lines;
+    }
+
+    @Override
+    public List<String> playerStatusLines(UUID playerId) {
+        if (playerId == null) {
+            throw new IllegalArgumentException("playerId is null");
+        }
+        List<String> lines = new ArrayList<String>();
+        if (handles.isEmpty()) {
+            lines.add("未注册玩家状态 handle。");
+            return lines;
+        }
+        for (StateHandleImpl<?> handle : handles.values()) {
+            try {
+                lines.add(handle.playerStatusLine(playerId));
+            } catch (Exception exception) {
+                lines.add(handle.pluginKey + "/" + handle.stateKey() + " diagnostics-error=" + safeMessage(exception));
+            }
+        }
+        return lines;
+    }
+
+    @Override
+    public List<String> playerTransferLines(UUID playerId, int limit) {
+        if (playerId == null) {
+            throw new IllegalArgumentException("playerId is null");
+        }
+        int actualLimit = Math.max(1, Math.min(limit, 50));
+        List<String> lines = new ArrayList<String>();
+        Map<String, StateHandleImpl<?>> databaseHandles = new LinkedHashMap<String, StateHandleImpl<?>>();
+        for (StateHandleImpl<?> handle : handles.values()) {
+            DatabaseService database = handle.databaseService();
+            if (database == null || !database.isAvailable()) {
+                continue;
+            }
+            databaseHandles.putIfAbsent(handle.coordinatorKey(database), handle);
+        }
+        if (databaseHandles.isEmpty()) {
+            lines.add("没有可查询的玩家状态数据库。");
+            return lines;
+        }
+        for (StateHandleImpl<?> handle : databaseHandles.values()) {
+            try {
+                DatabaseService database = handle.databaseService();
+                handle.ensureCoordinatorTables(database);
+                try (Connection connection = handle.openConnection(database)) {
+                    for (PlayerStateTransferIntent intent : PlayerStateTransferIntentStore.listByPlayer(connection, playerId, actualLimit)) {
+                        lines.add("plugin=" + intent.pluginKey()
+                                + ", state-key=" + intent.stateKey()
+                                + ", transfer=" + intent.transferId()
+                                + ", source=" + intent.sourceServerId()
+                                + ", target=" + intent.targetServerId()
+                                + ", state=" + intent.state()
+                                + ", requested-at=" + intent.requestedAt()
+                                + ", deadline-at=" + intent.deadlineAt()
+                                + ", prepared-at=" + valueOrDash(intent.preparedAt())
+                                + ", committed-at=" + valueOrDash(intent.committedAt())
+                                + ", error=" + valueOrDash(intent.errorCode()));
+                    }
+                }
+            } catch (Exception exception) {
+                lines.add("transfer diagnostics-error=" + handle.pluginKey + "/" + handle.stateKey() + ": " + safeMessage(exception));
+            }
+        }
+        if (lines.isEmpty()) {
+            lines.add("没有找到该玩家的 transfer intent。");
+        }
+        return lines;
+    }
+
+    @Override
+    public int runTransferReaper() {
+        return reapExpiredTransfers();
     }
 
     @Override
@@ -360,6 +434,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 try (Connection connection = handle.openConnection(database)) {
                     expired += PlayerStateTransferIntentStore.markExpired(connection, now);
                     aggregate.add(PlayerStateTransferIntentStore.countByState(connection));
+                    aggregate.observeOldestOpen(PlayerStateTransferIntentStore.oldestOpenRequestedAt(connection));
                     String databaseLastError = PlayerStateTransferIntentStore.latestErrorSummary(connection);
                     if (!"none".equals(databaseLastError)) {
                         lastError = databaseLastError;
@@ -459,6 +534,38 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
     private String handleKey(String pluginKey, String stateKey) {
         return pluginKey + ":" + stateKey;
+    }
+
+    private static String valueOrDash(Object value) {
+        return value == null ? "-" : String.valueOf(value);
+    }
+
+    private String riskSummary() {
+        List<String> risks = new ArrayList<String>();
+        if (queryTimeoutSeconds <= 0) {
+            risks.add("SQL_TIMEOUT_DISABLED");
+        }
+        int queueRemaining = executor.getQueue().remainingCapacity();
+        if (queueRemaining <= Math.max(1, EXECUTOR_QUEUE_CAPACITY / 10)) {
+            risks.add("WORKER_QUEUE_NEAR_FULL remaining=" + queueRemaining);
+        }
+        long oldestOpenRequestedAt = transferDiagnostics.oldestOpenRequestedAt;
+        if (oldestOpenRequestedAt > 0L) {
+            long oldestOpenAgeMillis = Math.max(0L, System.currentTimeMillis() - oldestOpenRequestedAt);
+            risks.add("OPEN_TRANSFER_OLDEST_MS=" + oldestOpenAgeMillis);
+        }
+        return risks.isEmpty() ? "none" : joinRiskValues(risks);
+    }
+
+    private String joinRiskValues(List<String> values) {
+        StringBuilder builder = new StringBuilder();
+        for (String value : values) {
+            if (builder.length() > 0) {
+                builder.append(", ");
+            }
+            builder.append(value);
+        }
+        return builder.toString();
     }
 
     private String requireValue(String value, String label) {
@@ -1299,6 +1406,41 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             return count;
         }
 
+        private String playerStatusLine(UUID playerId) throws Exception {
+            Entry<T> entry = entries.get(playerId);
+            StringBuilder builder = new StringBuilder();
+            builder.append(pluginKey).append('/').append(stateKey());
+            if (entry == null) {
+                builder.append(" local=").append(PlayerStateLoadState.NOT_REQUESTED)
+                        .append(", dirty=false, session=-, epoch=-, revision=-, last-error=-");
+            } else {
+                builder.append(" local=").append(entry.loadState)
+                        .append(", dirty=").append(entry.dirty)
+                        .append(", session=").append(valueOrDash(entry.sessionId))
+                        .append(", epoch=").append(entry.leaseEpoch)
+                        .append(", revision=").append(entry.revision)
+                        .append(", last-error=").append(valueOrDash(entry.lastError));
+            }
+
+            DatabaseService database = databaseService();
+            if (database == null || !database.isAvailable()) {
+                builder.append(" | db=unavailable");
+                return builder.toString();
+            }
+            ensureCoordinatorTables(database);
+            SessionRow row = currentSessionRow(database, playerId);
+            if (row == null) {
+                builder.append(" | db-session=missing");
+                return builder.toString();
+            }
+            builder.append(" | db-owner=").append(row.ownerServerId)
+                    .append(", db-state=").append(row.loadState)
+                    .append(", db-epoch=").append(row.leaseEpoch)
+                    .append(", db-touched-at=").append(row.touchedAt)
+                    .append(", db-transfer=").append(valueOrDash(row.transferId));
+            return builder.toString();
+        }
+
         private void heartbeatActiveSessions() {
             for (Map.Entry<UUID, Entry<T>> mapEntry : entries.entrySet()) {
                 UUID playerId = mapEntry.getKey();
@@ -2047,6 +2189,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         private int scannedDatabases;
         private int lastExpired;
         private long lastScanAt;
+        private long oldestOpenRequestedAt;
         private String lastError = "none";
 
         private static TransferDiagnostics empty() {
@@ -2067,6 +2210,15 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             expired += count(counts, PlayerStateTransferIntentStore.STATE_EXPIRED);
         }
 
+        private void observeOldestOpen(Long requestedAt) {
+            if (requestedAt == null || requestedAt.longValue() <= 0L) {
+                return;
+            }
+            if (oldestOpenRequestedAt <= 0L || requestedAt.longValue() < oldestOpenRequestedAt) {
+                oldestOpenRequestedAt = requestedAt.longValue();
+            }
+        }
+
         private void finish(int scannedDatabases, int lastExpired, long lastScanAt, String lastError) {
             this.scannedDatabases = scannedDatabases;
             this.lastExpired = lastExpired;
@@ -2083,6 +2235,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                     + ", scanned-databases=" + scannedDatabases
                     + ", last-expired=" + lastExpired
                     + ", last-scan-at=" + lastScanAt
+                    + ", oldest-open-requested-at=" + oldestOpenRequestedAt
                     + ", last-error=" + lastError;
         }
 

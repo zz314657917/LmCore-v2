@@ -2,6 +2,7 @@ package cc.mcstory.lmcore.api;
 
 import org.bukkit.plugin.Plugin;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -11,6 +12,24 @@ public interface PlayerStateSyncService {
     String statusMessage();
 
     List<String> statusLines();
+
+    default List<String> playerStatusLines(UUID playerId) {
+        if (playerId == null) {
+            throw new IllegalArgumentException("playerId is null");
+        }
+        return Collections.singletonList("player-state diagnostics unavailable");
+    }
+
+    default List<String> playerTransferLines(UUID playerId, int limit) {
+        if (playerId == null) {
+            throw new IllegalArgumentException("playerId is null");
+        }
+        return Collections.singletonList("player-state transfer diagnostics unavailable");
+    }
+
+    default int runTransferReaper() {
+        return 0;
+    }
 
     boolean releaseAll(UUID playerId, boolean flushFirst, long timeoutMillis);
 

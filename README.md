@@ -216,10 +216,18 @@ player-state-transfer-barrier:
 /lmcore status
 /lmcore deps
 /lmcore reload
+/lmcore cleanlogs
+/lmcore playerstate status <玩家|UUID>
+/lmcore playerstate transfers <玩家|UUID> [数量]
+/lmcore playerstate reaper run
 /lmcore testdb
 /lmcore testdb LmAuditWatch
 /lmcore testai 你好
 ```
+
+`playerstate status` 会异步查询每个已注册 state handle 的本地状态与数据库 session；`playerstate transfers` 会列出该玩家最近的 transfer intent；`playerstate reaper run` 只会把已超过 deadline 且仍未完成的 intent 标记为 `EXPIRED`，不会删除 session。
+
+`/lmcore status` 的玩家状态区会额外输出风险提示：SQL 超时关闭、后台队列接近满、以及最老未完成 transfer intent 的等待时间。
 
 ## 已接入插件的数据库用法
 

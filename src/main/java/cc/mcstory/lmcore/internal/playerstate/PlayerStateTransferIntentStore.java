@@ -6,8 +6,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -226,6 +228,41 @@ final class PlayerStateTransferIntentStore {
                     + "/" + resultSet.getString("state")
                     + "/" + resultSet.getString("error_code");
         }
+    }
+
+    static Long oldestOpenRequestedAt(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT MIN(requested_at) AS oldest_requested_at FROM lmcore_player_state_transfer " +
+                        "WHERE state = ? OR state = ?")) {
+            statement.setString(1, STATE_REQUESTED);
+            statement.setString(2, STATE_READY);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    return null;
+                }
+                long value = resultSet.getLong("oldest_requested_at");
+                return resultSet.wasNull() ? null : value;
+            }
+        }
+    }
+
+
+    static List<PlayerStateTransferIntent> listByPlayer(Connection connection, UUID playerId, int limit) throws SQLException {
+        int actualLimit = Math.max(1, Math.min(limit, 50));
+        List<PlayerStateTransferIntent> intents = new ArrayList<PlayerStateTransferIntent>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT plugin_key, state_key, transfer_id, player_uuid, source_server_id, target_server_id, state, fencing_token, " +
+                        "requested_at, deadline_at, prepared_at, committed_at, error_code " +
+                        "FROM lmcore_player_state_transfer WHERE player_uuid = ? ORDER BY requested_at DESC, transfer_id DESC LIMIT ?")) {
+            statement.setString(1, playerId.toString());
+            statement.setInt(2, actualLimit);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    intents.add(read(resultSet));
+                }
+            }
+        }
+        return intents;
     }
 
     private static PlayerStateTransferIntent read(ResultSet resultSet) throws SQLException {

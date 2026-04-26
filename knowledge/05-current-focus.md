@@ -2,7 +2,7 @@
 title: Current Focus
 type: status
 repo: LmCore
-last_verified: 2026-04-25
+last_verified: 2026-04-26
 ---
 
 # 当前默认关注点
@@ -36,6 +36,7 @@ last_verified: 2026-04-25
 - 玩家状态后台执行器现在支持多 worker：同一玩家仍按 `playerOperations` 串行，不同玩家可并行，避免单个慢 MySQL 操作拖住全服状态任务。
 - 玩家状态框架会对通过它取得的 JDBC `Statement` / `PreparedStatement` 设置 `player-state.sql-query-timeout-seconds`，并把协调表显式建为 InnoDB，降低 MySQL 内部锁等待拖垮转服屏障的概率。
 - `player-state.transfer-reaper-interval-seconds` 定期把过期 transfer intent 标为 `EXPIRED`，并刷新 `/lmcore status` 的 transfer 状态统计。
+- `/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]` 和 `/lmcore playerstate reaper run` 已作为 V2 Phase 7 诊断入口接入；查询走异步调度，手动 reaper 只标记过期 intent，不删除 session。`/lmcore status` 会提示 SQL timeout 关闭、worker 队列接近满、最老 open transfer intent 等风险。
 
 # 当前最需要注意
 

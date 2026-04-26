@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase6-verified
+status: phase7-diagnostics-implemented
 last_verified: 2026-04-26
 ---
 
@@ -77,7 +77,21 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `mvn -f waterfall-bridge/pom.xml package`：通过，10 tests，并按现有 Maven 配置复制 Waterfall bridge jar 到本地 Paper 插件目录。
 - `powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -PlayerName Bot -TargetServer cell-03`：通过，真实 BC test-cell 完成 `cell-02 -> cell-03` 跨服，并完成 stop/restore/release 清理。
 - 临时 Java/JDBC 验证器直连 `127.0.0.1:3306` MySQL：通过，旧 `PRIMARY KEY (transfer_id)` 的 `lmcore_player_state_transfer` 可迁移为 `PRIMARY KEY (plugin_key, state_key, transfer_id)`；同一 `transfer_id` 不同 `state_key` 可共存，完全重复复合键被 MySQL 拒绝。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#playerStatusLinesIncludeLocalAndDatabaseSession+playerTransferLinesListRecentTransferIntents+transferReaperExpiresOpenIntentsAndUpdatesStatus" test`：先缺公开诊断方法失败后通过，覆盖 Phase 7 服务层诊断和手动 reaper。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#statusLinesWarnWhenSqlTimeoutDisabledAndOpenTransferIsOld" test`：先缺风险提示失败后通过，覆盖 SQL timeout 关闭和 open transfer 最老年龄提示。
+- `mvn "-Dtest=LmCoreCommandTest" test`：先命令路由未接入失败后通过，覆盖 `/lmcore playerstate status` 和 `/lmcore playerstate reaper run`。
+- `mvn test`：通过，65 tests。
+- `git diff --check`：通过，无空白错误，仅 Windows CRLF 提示。
+- `mvn package`：通过，65 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
 
 # 下一步
 
-收尾：复查 diff/status 后提交 `F:/mcplugins/LmCore-v2` 当前分支；继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+已提交基线：`68d5691 实现玩家状态 V2 transfer intent 接管链路`。
+
+Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。命令层通过异步 scheduler 查询数据库，避免主线程直接等待；手动 reaper 复用现有过期标记逻辑，只把超过 deadline 的 open intent 标为 `EXPIRED`，不删除 session。`/lmcore status` 的玩家状态区已增加风险提示：`SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS`。
+
+后续硬化计划见：
+
+- `knowledge/08-player-state-v2-hardening-plan.md`
+
+Phase 7 剩余项：proxy barrier shared-secret 状态目前在 reload/deps 诊断中，后续可再合入 `/lmcore status` 总览。之后再扩展故障注入脚本和下游接入合同。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
