@@ -87,16 +87,16 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -Scenario success -PlayerName Bot -TargetServer cell-03`：通过，输出现有人工跨服命令清单。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 `expectedOutcome=transfer-cancelled` 与 `observedState=dry-run`。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 test-cell dry-run、临时 channel mismatch 故障注入说明与 `deploymentRestored=true`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：已尝试真实故障场景，但 test-cell prepare 被占用阻塞（`cell-02` 已被其他 owner 租用），脚本收紧后正确返回 `ok=false`，未误报为 barrier timeout 命中。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：第一次因 test-cell 租约占用返回 `ok=false`；修正脚本配置注入和 BC 日志判据后已通过，输出 `ok=true`、`observedState=transfer-cancelled`、`cleanup.deploymentRestored=true`。关键证据：source 后端启动为 `channel=LmCoreNoAck`，Waterfall 日志包含 `blocked transfer ... source server did not acknowledge`，且阻断后没有 `ServerConnector [cell-03] has connected`。
 
 # 下一步
 
 已提交基线：`68d5691 实现玩家状态 V2 transfer intent 接管链路`。
 
-Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。Phase 8 已开始：`Invoke-WaterfallBridgeSmoke.ps1` 支持 `-Scenario success|source-timeout` 与 `-Json` 输出；`source-timeout` 用 test-cell 临时 channel mismatch 模拟源服无 ack，避免在生产配置中加入危险故障注入。
+Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。Phase 8 已开始：`Invoke-WaterfallBridgeSmoke.ps1` 支持 `-Scenario success|source-timeout` 与 `-Json` 输出；`source-timeout` 用 test-cell 临时 channel mismatch 模拟源服无 ack，避免在生产配置中加入危险故障注入。真实 `source-timeout` 已跑通，wrapper 以 BC 日志确认阻断，避免 BlackBoxPro relay 在失败场景误判成功。
 
 后续硬化计划见：
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-下一步优先补跑真实 `-UseTestCellBc -Scenario source-timeout`，确认代理取消转服后 test-cell 能完成清理；再扩展 `target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 7 剩余项：proxy barrier shared-secret 状态目前在 reload/deps 诊断中，后续可再合入 `/lmcore status` 总览。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步扩展 `target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 7 剩余项：proxy barrier shared-secret 状态目前在 reload/deps 诊断中，后续可再合入 `/lmcore status` 总览。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

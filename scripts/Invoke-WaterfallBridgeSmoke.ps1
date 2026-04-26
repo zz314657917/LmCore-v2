@@ -32,6 +32,7 @@ $BridgePom = Join-Path $RepoRoot "waterfall-bridge/pom.xml"
 $CoreJar = Join-Path $RepoRoot "target/lm-core-1.1.0-SNAPSHOT.jar"
 $BridgeJar = Join-Path $RepoRoot "waterfall-bridge/target/lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar"
 $DeploymentSnapshots = New-Object System.Collections.Generic.List[object]
+$BcLatestLogPath = $null
 $ScenarioBackendNoAckChannel = "LmCoreNoAck"
 $ScenarioProxyChannel = "LmCorePS"
 $ScenarioProxyTimeoutMs = if ($Scenario -eq "source-timeout") { 1000 } else { 5000 }
@@ -161,6 +162,83 @@ function Save-FileSnapshot {
     }) | Out-Null
 }
 
+function Set-FirstRegexGroupValue {
+    param(
+        [string]$Content,
+        [regex]$Regex,
+        [string]$Value
+    )
+
+    return $Regex.Replace($Content, ('${1}' + $Value), 1)
+}
+
+function Set-BackendBarrierChannel {
+    param(
+        [string]$Content,
+        [string]$BarrierChannel
+    )
+
+    $barrierChannelRegex = [regex]::new('(?m)^(    channel:\s*).+$')
+    if ($barrierChannelRegex.IsMatch($Content)) {
+        return Set-FirstRegexGroupValue -Content $Content -Regex $barrierChannelRegex -Value ('"' + $BarrierChannel + '"')
+    }
+
+    $block = "  proxy-transfer-barrier:" + [Environment]::NewLine +
+        "    enabled: true" + [Environment]::NewLine +
+        "    timeout-ms: 5000" + [Environment]::NewLine +
+        "    channel: `"$BarrierChannel`""
+    $playerStateRootRegex = [regex]::new('(?m)^player-state:\s*$')
+    if ($playerStateRootRegex.IsMatch($Content)) {
+        return $playerStateRootRegex.Replace($Content, ("player-state:" + [Environment]::NewLine + $block), 1)
+    }
+
+    $separator = if ($Content.EndsWith([Environment]::NewLine)) { "" } else { [Environment]::NewLine }
+    return $Content + $separator + [Environment]::NewLine + "player-state:" + [Environment]::NewLine + $block + [Environment]::NewLine
+}
+
+function Get-SourceTimeoutObservation {
+    $blocked = $false
+    $targetConnectedAfterBlock = $false
+    $blockedLine = -1
+    $targetLine = -1
+    if ([string]::IsNullOrWhiteSpace($BcLatestLogPath) -or -not (Test-Path -LiteralPath $BcLatestLogPath)) {
+        return [ordered]@{
+            blocked = $false
+            targetConnectedAfterBlock = $false
+            source = "bc-log-missing"
+            logPath = $BcLatestLogPath
+        }
+    }
+
+    $lines = [System.IO.File]::ReadAllLines($BcLatestLogPath, [System.Text.UTF8Encoding]::new($false))
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $line = [string]$lines[$i]
+        if ($line.IndexOf("blocked transfer", [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            $line.IndexOf("source server did not acknowledge", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $blocked = $true
+            $blockedLine = $i
+        }
+    }
+    if ($blockedLine -ge 0) {
+        for ($i = $blockedLine + 1; $i -lt $lines.Length; $i++) {
+            $line = [string]$lines[$i]
+            if ($line.IndexOf("ServerConnector [$TargetBackendId] has connected", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $targetConnectedAfterBlock = $true
+                $targetLine = $i
+                break
+            }
+        }
+    }
+
+    return [ordered]@{
+        blocked = $blocked
+        targetConnectedAfterBlock = $targetConnectedAfterBlock
+        blockedLine = $blockedLine
+        targetLine = $targetLine
+        logPath = $BcLatestLogPath
+    }
+}
+
 function Restore-DeploymentSnapshots {
     for ($i = $DeploymentSnapshots.Count - 1; $i -ge 0; $i--) {
         $snapshot = $DeploymentSnapshots[$i]
@@ -190,15 +268,14 @@ function Set-BackendLmCoreConfig {
     }
     $serverIdRegex = [regex]::new('(?m)^(  id:\s*).+$')
     $sharedSecretRegex = [regex]::new('(?m)^(    shared-secret:\s*).+$')
-    $barrierChannelRegex = [regex]::new('(?m)^(    channel:\s*).+$')
-    $content = $serverIdRegex.Replace($content, ('$1' + $ServerId), 1)
-    $content = $sharedSecretRegex.Replace($content, ('$1"' + $SharedSecret + '"'), 1)
+    $content = Set-FirstRegexGroupValue -Content $content -Regex $serverIdRegex -Value $ServerId
+    $content = Set-FirstRegexGroupValue -Content $content -Regex $sharedSecretRegex -Value ('"' + $SharedSecret + '"')
     $barrierChannel = if ($Scenario -eq "source-timeout" -and $ServerId -eq $DefaultBackendId) {
         $ScenarioBackendNoAckChannel
     } else {
         $ScenarioProxyChannel
     }
-    $content = $barrierChannelRegex.Replace($content, ('$1"' + $barrierChannel + '"'), 1)
+    $content = Set-BackendBarrierChannel -Content $content -BarrierChannel $barrierChannel
     $dir = Split-Path -Parent $ConfigPath
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -214,9 +291,9 @@ function Set-BridgeConfig {
     $sharedSecretRegex = [regex]::new('(?m)^(  shared-secret:\s*).+$')
     $barrierTimeoutRegex = [regex]::new('(?m)^(  timeout-ms:\s*).+$')
     $barrierChannelRegex = [regex]::new('(?m)^(  channel:\s*).+$')
-    $content = $sharedSecretRegex.Replace($content, ('$1"' + $SharedSecret + '"'), 1)
-    $content = $barrierTimeoutRegex.Replace($content, ('$1' + $ScenarioProxyTimeoutMs), 1)
-    $content = $barrierChannelRegex.Replace($content, ('$1"' + $ScenarioProxyChannel + '"'), 1)
+    $content = Set-FirstRegexGroupValue -Content $content -Regex $sharedSecretRegex -Value ('"' + $SharedSecret + '"')
+    $content = Set-FirstRegexGroupValue -Content $content -Regex $barrierTimeoutRegex -Value ([string]$ScenarioProxyTimeoutMs)
+    $content = Set-FirstRegexGroupValue -Content $content -Regex $barrierChannelRegex -Value ('"' + $ScenarioProxyChannel + '"')
     $dir = Split-Path -Parent $ConfigPath
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -243,6 +320,7 @@ function Deploy-LmCoreToTestCells {
     $bcConfig = Read-JsonFile -Path $BcConfigPath
     $bcBaseDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($BcConfigPath))
     $bcServerDir = Resolve-RelativePath -BaseDir $bcBaseDir -Path $bcConfig.serverDir
+    $script:BcLatestLogPath = Join-Path $bcServerDir "logs/latest.log"
     $backendIds = Get-NormalizedBackendIds
 
     foreach ($cellId in $backendIds) {
@@ -322,9 +400,6 @@ function Invoke-TestCellBcSmoke {
     }
 
     if ($Scenario -eq "source-timeout") {
-        if ($exitCode -eq 0 -and $jsonResult -and $jsonResult.ok) {
-            throw "Run-TestCellBcSmoke unexpectedly succeeded for source-timeout scenario."
-        }
         if (-not $jsonResult) {
             throw "Run-TestCellBcSmoke did not return JSON for source-timeout scenario."
         }
@@ -340,7 +415,9 @@ function Invoke-TestCellBcSmoke {
         }
         $targetCancelled = @($scenarioErrors | Where-Object { $_ -like "Bot did not reach target backend*" }).Count -gt 0
         if (-not $crossAttempted -or -not $targetCancelled) {
-            throw "Run-TestCellBcSmoke failed before expected source-timeout barrier path: $($scenarioErrors -join '; ')"
+            if (-not ($jsonResult.ok -and $crossAttempted)) {
+                throw "Run-TestCellBcSmoke failed before expected source-timeout barrier path: $($scenarioErrors -join '; ')"
+            }
         }
         return $result
     }
@@ -383,8 +460,14 @@ try {
                 $testCellResult = Invoke-TestCellBcSmoke
                 $SmokeResult.details.testCell = $testCellResult.json
                 if ($Scenario -eq "source-timeout") {
-                    $SmokeResult.observedState = "transfer-cancelled"
-                    $SmokeResult.ok = $true
+                    $timeoutObservation = Get-SourceTimeoutObservation
+                    $SmokeResult.details.timeoutObservation = $timeoutObservation
+                    if ($timeoutObservation.blocked -and -not $timeoutObservation.targetConnectedAfterBlock) {
+                        $SmokeResult.observedState = "transfer-cancelled"
+                        $SmokeResult.ok = $true
+                    } else {
+                        throw "source-timeout was not observed in BC log."
+                    }
                 } else {
                     $SmokeResult.observedState = "transfer-succeeded"
                     $SmokeResult.ok = $true
