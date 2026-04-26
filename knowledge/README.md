@@ -14,7 +14,10 @@ last_verified: 2026-04-15
 3. `knowledge/03-build-and-verify.md`
 4. `knowledge/05-current-focus.md`
 5. `knowledge/06-ai-runtime-notes.md`
-6. `knowledge/tasks/current-task.md`
+6. `knowledge/07-player-state-v2-plan.md`
+7. `knowledge/08-player-state-v2-hardening-plan.md`
+8. `knowledge/09-player-state-integration-contract.md`
+9. `knowledge/tasks/current-task.md`
 
 # 目录
 - `00-start-here.md`：AI 入口
@@ -23,4 +26,7 @@ last_verified: 2026-04-15
 - `03-build-and-verify.md`：构建与验证
 - `05-current-focus.md`：当前关注点
 - `06-ai-runtime-notes.md`：AI 接入与运行时排障记录
+- `07-player-state-v2-plan.md`：玩家状态 V2 设计与阶段计划
+- `08-player-state-v2-hardening-plan.md`：玩家状态 V2 硬化、smoke 与运维计划
+- `09-player-state-integration-contract.md`：下游业务插件接入玩家状态 V2 的合同
 - `tasks/current-task.md`：当前任务状态

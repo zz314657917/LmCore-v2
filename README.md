@@ -205,6 +205,8 @@ player-state-transfer-barrier:
 
 默认 plugin message channel 使用 `LmCorePS`，是为了兼容 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
 
+业务插件接入玩家状态 V2 前先阅读 `knowledge/09-player-state-integration-contract.md`。核心约束是：只在 `ensureLoaded` 返回 `READY` 后读写 snapshot，保存失败态必须 fail-closed，不能在 Bukkit 主线程阻塞等待 `flush/release`，也不能绕过 LmCore 直接写协调表。
+
 ### 转服 smoke 脚本
 
 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 用于本地 Waterfall/BC 转服验证，支持 `-Scenario success` 和 `-Scenario source-timeout`：

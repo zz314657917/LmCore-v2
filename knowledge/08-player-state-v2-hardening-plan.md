@@ -82,9 +82,11 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：让 `QQFarm`、`LMMasterLoot`、`LmSkillView` 等依赖方知道什么能做、什么不能做。
 
+状态：已写入 `knowledge/09-player-state-integration-contract.md`，2026-04-26。合同按当前真实 API 描述 `ensureLoaded`、`snapshot`、`setSnapshot`、`save`、`flush/release`，并补充失败态、禁止模式、smoke 清单和运维检查入口。
+
 建议写成 `knowledge/09-player-state-integration-contract.md`：
 
-- 插件注册 state handle 后，读写必须经过 `ensureLoaded` / `mutate` / `save` 约定，不能绕过本地 snapshot 直接写共享表。
+- 插件注册 state handle 后，读写必须经过 `ensureLoaded` / `snapshot` / `setSnapshot` / `save` 约定，不能绕过本地 snapshot 直接写共享表。
 - Bukkit 主线程禁止阻塞式 flush/release；需要保存时走异步或由 LmCore 事件释放。
 - `DATA_NOT_READY`、`STALE_SESSION`、`STALE_REVISION` 都是业务层必须尊重的失败态，不能当成功继续发奖励或扣货币。
 - 多 handle 共享一次代理 transfer 是合法场景，下游插件不能假设一个玩家只有一个 state。
