@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase11-rollout-checklist-ready
+status: phase11-local-preflight-passed
 last_verified: 2026-04-26
 ---
 
@@ -98,6 +98,10 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `mvn "-Dtest=LmCoreCommandTest" test`：通过，新增覆盖 `/lmcore status` 输出玩家状态转服屏障风险，以及 `playerstate schema` tab completion。
 - `knowledge/09-player-state-integration-contract.md`：已补接入合同，覆盖真实 API、失败态、禁止模式、smoke 清单和运维检查。
 - `knowledge/10-player-state-v2-rollout-checklist.md`：已补发布与灰度清单，覆盖上线硬门槛、必跑验证、灰度顺序、观察指标、回滚边界和停止条件。
+- `mvn package`：通过，70 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
+- `mvn -f waterfall-bridge/pom.xml package`：通过，10 tests，并按现有 Maven 配置复制 Waterfall bridge jar 到本地 Paper 插件目录。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：通过，smoke 脚本契约测试成功。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateMySqlSchema.ps1" -Json`：通过，临时库自动删除；输出 `migratedPrimaryKey=true`、`duplicateTransferIdAcrossStates=true`、`primaryKey=PLUGIN_KEY,STATE_KEY,TRANSFER_ID`。
 
 # 下一步
 
@@ -109,4 +113,4 @@ Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-下一步建议在真实测试服按 `knowledge/10-player-state-v2-rollout-checklist.md` 执行一轮打包、部署、`/lmcore status` 检查和 `success/source-timeout` smoke。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步建议在真实 test-cell 或测试服执行 `success/source-timeout` 跨服 smoke，并检查 `/lmcore status` 没有 `PROXY_BARRIER_*`、`SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS` 风险。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
