@@ -9,7 +9,7 @@ param(
     [switch]$DryRun,
     [switch]$KeepDeployment,
     [switch]$Json,
-    [ValidateSet("success", "source-timeout")]
+    [ValidateSet("success", "source-timeout", "target-wrong-server")]
     [string]$Scenario = "success",
     [string]$BlackBoxProRoot = "F:/mcplugins/BlackBoxPro-dev-2.0",
     [string]$BcConfigPath = "",
@@ -36,12 +36,19 @@ $BcLatestLogPath = $null
 $ScenarioBackendNoAckChannel = "LmCoreNoAck"
 $ScenarioProxyChannel = "LmCorePS"
 $ScenarioProxyTimeoutMs = if ($Scenario -eq "source-timeout") { 1000 } else { 5000 }
+$ScenarioUnitTest = if ($Scenario -eq "target-wrong-server") { "DefaultPlayerStateSyncServiceTest#wrongTargetCannotConsumePreparedTransferIntent" } else { "" }
 $SmokeResult = [ordered]@{
     ok = $false
     scenario = $Scenario
     source = $DefaultBackendId
     target = if ([string]::IsNullOrWhiteSpace($TargetServer)) { $TargetBackendId } else { $TargetServer }
-    expectedOutcome = if ($Scenario -eq "source-timeout") { "transfer-cancelled" } else { "transfer-succeeded" }
+    expectedOutcome = if ($Scenario -eq "source-timeout") {
+        "transfer-cancelled"
+    } elseif ($Scenario -eq "target-wrong-server") {
+        "target-load-failed"
+    } else {
+        "transfer-succeeded"
+    }
     observedState = $null
     cleanup = [ordered]@{
         deploymentRestored = $null
@@ -84,9 +91,40 @@ function Invoke-MavenGoal {
     )
 
     Write-SmokeHost "[LmCore] Running Maven goal: $Goal ($PomPath)"
-    & $Maven -f $PomPath $Goal
+    if ($Json) {
+        $output = & $Maven -f $PomPath $Goal 2>&1
+    } else {
+        & $Maven -f $PomPath $Goal
+        $output = @()
+    }
     if ($LASTEXITCODE -ne 0) {
-        throw "Maven goal failed: $Goal ($PomPath)"
+        $detail = ($output | Out-String).Trim()
+        if ([string]::IsNullOrWhiteSpace($detail)) {
+            throw "Maven goal failed: $Goal ($PomPath)"
+        }
+        throw "Maven goal failed: $Goal ($PomPath): $detail"
+    }
+}
+
+function Invoke-MavenTest {
+    param(
+        [string]$PomPath,
+        [string]$TestName
+    )
+
+    Write-SmokeHost "[LmCore] Running Maven test: $TestName ($PomPath)"
+    if ($Json) {
+        $output = & $Maven -f $PomPath "-Dtest=$TestName" test 2>&1
+    } else {
+        & $Maven -f $PomPath "-Dtest=$TestName" test
+        $output = @()
+    }
+    if ($LASTEXITCODE -ne 0) {
+        $detail = ($output | Out-String).Trim()
+        if ([string]::IsNullOrWhiteSpace($detail)) {
+            throw "Maven test failed: $TestName ($PomPath)"
+        }
+        throw "Maven test failed: $TestName ($PomPath): $detail"
     }
 }
 
@@ -467,12 +505,24 @@ try {
         if ($Package -or $UseTestCellBc) {
             Invoke-MavenGoal $CorePom "package"
             Invoke-MavenGoal $BridgePom "package"
+        } elseif (-not [string]::IsNullOrWhiteSpace($ScenarioUnitTest)) {
+            Invoke-MavenTest $CorePom $ScenarioUnitTest
         } else {
             Invoke-MavenGoal $BridgePom "test"
         }
     }
 
-    if ($UseTestCellBc) {
+    if (-not [string]::IsNullOrWhiteSpace($ScenarioUnitTest)) {
+        $SmokeResult.details.synthetic = $true
+        $SmokeResult.details.coverage = "unit-test"
+        $SmokeResult.details.unitTest = $ScenarioUnitTest
+        $SmokeResult.details.reason = "BC connect flow cannot naturally create an intent target that differs from the target server without a production-only fault hook."
+        if ($UseTestCellBc) {
+            $SmokeResult.details.useTestCellBcSkipped = $true
+        }
+        $SmokeResult.observedState = if ($DryRun) { "dry-run" } else { "unit-covered" }
+        $SmokeResult.ok = $true
+    } elseif ($UseTestCellBc) {
         try {
             Deploy-LmCoreToTestCells
             if ($Scenario -eq "source-timeout") {
@@ -540,6 +590,8 @@ try {
     Write-SmokeHost ""
     if ($Scenario -eq "source-timeout") {
         Write-SmokeHost "[LmCore] Scenario source-timeout: source backend deliberately does not receive the prepare message; proxy should cancel transfer."
+    } elseif ($Scenario -eq "target-wrong-server") {
+        Write-SmokeHost "[LmCore] Scenario target-wrong-server: covered by unit test because real BC routing cannot naturally mismatch intent target and connect target."
     } else {
         Write-SmokeHost "[LmCore] Expected result: transfer succeeds only after source Bukkit prepares player-state transfer intent."
     }
