@@ -1,8 +1,8 @@
 ---
 title: Current Task
 type: task
-status: phase11-test-cell-smoke-passed
-last_verified: 2026-04-26
+status: phase11-diagnostics-smoke-passed
+last_verified: 2026-04-27
 ---
 
 # 当前目标
@@ -105,6 +105,7 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -Json -Scenario success -PlayerName Bot -TargetServer cell-03`：先发现 `-Json` 构建阶段会把 Maven stderr warning 误当失败；修复脚本后通过，输出 `ok=true`、`observedState=transfer-succeeded`、`cleanup.deploymentRestored=true`，Waterfall 日志确认 `targetConnected=true`。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 `ok=true`、`observedState=transfer-cancelled`、`cleanup.deploymentRestored=true`，Waterfall 日志确认 `blocked=true` 且 `targetConnectedAfterBlock=false`。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：修复后再次通过，新增 fake Maven 回归覆盖：JSON 模式下 Maven stderr 有 warning 但 exit code 为 0 时不应失败。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-TestCellLmCoreDiagnostics.ps1" -SkipBuild -Json -CellId cell-02`：通过，真实 test-cell 启动 LmCore 后执行 `/lmcore status` 与 `/lmcore playerstate schema`；脚本会准备临时 MySQL schema、验证 transfer 旧主键迁移、补齐 session/revision 协调表、检查无 `PROXY_BARRIER_*` / `SQL_TIMEOUT_DISABLED` / `WORKER_QUEUE_NEAR_FULL` / `OPEN_TRANSFER_OLDEST_MS` 风险，并在结束后 stop、restore、release、删除临时库。
 
 # 下一步
 
@@ -116,4 +117,4 @@ Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-下一步建议在测试服启动 V2 后执行 `/lmcore status` 与 `/lmcore playerstate schema`，确认没有 `PROXY_BARRIER_*`、`SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS` 风险，再选择低风险业务插件按 `knowledge/09-player-state-integration-contract.md` 迁移。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步建议把 `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 纳入后续发布前 smoke；之后再选择低风险业务插件按 `knowledge/09-player-state-integration-contract.md` 迁移。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
