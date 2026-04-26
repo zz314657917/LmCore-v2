@@ -104,7 +104,13 @@ function Invoke-MavenGoal {
 
     Write-SmokeHost "[LmCore] Running Maven goal: $Goal ($PomPath)"
     if ($Json) {
-        $output = & $Maven -f $PomPath $Goal 2>&1
+        $previousErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $output = & $Maven -f $PomPath $Goal 2>&1
+        } finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
     } else {
         & $Maven -f $PomPath $Goal
         $output = @()
@@ -126,7 +132,13 @@ function Invoke-MavenTest {
 
     Write-SmokeHost "[LmCore] Running Maven test: $TestName ($PomPath)"
     if ($Json) {
-        $output = & $Maven -f $PomPath "-Dtest=$TestName" test 2>&1
+        $previousErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $output = & $Maven -f $PomPath "-Dtest=$TestName" test 2>&1
+        } finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
     } else {
         & $Maven -f $PomPath "-Dtest=$TestName" test
         $output = @()

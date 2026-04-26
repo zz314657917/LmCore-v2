@@ -88,6 +88,22 @@ Assert-Equals $timeout.ok $true "source-timeout dry-run should be ok."
 Assert-Equals $timeout.scenario "source-timeout" "source-timeout scenario name mismatch."
 Assert-Equals $timeout.expectedOutcome "transfer-cancelled" "source-timeout expected outcome mismatch."
 
+$fakeMaven = Join-Path ([System.IO.Path]::GetTempPath()) ("lmcore-fake-maven-" + [guid]::NewGuid().ToString("N") + ".cmd")
+try {
+    Set-Content -Encoding ASCII -LiteralPath $fakeMaven -Value @(
+        "@echo off",
+        "echo fake maven warning 1>&2",
+        "exit /b 0"
+    )
+    $stderrBuild = Invoke-SmokeScenario -Scenario "success" -ExtraArgs @("-Maven", $fakeMaven) -NoSkipBuild
+    Assert-Equals $stderrBuild.ok $true "success scenario should tolerate Maven stderr when exit code is zero."
+    Assert-Equals $stderrBuild.observedState "dry-run" "success scenario with fake Maven stderr should remain dry-run."
+} finally {
+    if (Test-Path -LiteralPath $fakeMaven) {
+        Remove-Item -LiteralPath $fakeMaven -Force
+    }
+}
+
 Assert-UnitBackedScenario `
     -Scenario "target-wrong-server" `
     -ExpectedOutcome "target-load-failed" `
