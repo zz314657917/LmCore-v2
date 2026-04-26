@@ -2,7 +2,7 @@
 title: Player State V2 Hardening Plan
 type: design
 repo: LmCore-v2
-last_verified: 2026-04-26
+last_verified: 2026-04-27
 ---
 
 # 结论
@@ -111,6 +111,18 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 4. 灰度期间保留 `player-state.proxy-transfer-barrier.enabled` 可关闭，但关闭前必须确认不会写旧快照。
 5. 达到连续测试稳定后，再考虑把 V2 合并回主线或作为新仓库发布。
 
+# Phase 12: 统一发布 smoke 入口
+
+目标：把发布前必须复跑的 schema、BC 转服、诊断命令收口成一个可自动化入口。
+
+状态：已接入，2026-04-27。新增 `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1`，顺序执行 MySQL schema smoke、Waterfall bridge smoke 契约测试、真实 BC `success`、真实 BC `source-timeout`、真实 LmCore diagnostics，并输出摘要 JSON。新增 `scripts/Test-PlayerStateV2ReleaseSmoke.ps1`，覆盖 wrapper 的 JSON 聚合、success/source-timeout 双场景调用、失败短路和 cleanup 聚合。
+
+验收：
+
+- `scripts/Test-PlayerStateV2ReleaseSmoke.ps1` 通过。
+- `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1 -SkipBuild -Json` 通过，输出 `ok=true`。
+- 成功 JSON 中 `bcSuccess.observedState=transfer-succeeded`，`bcSourceTimeout.observedState=transfer-cancelled`，diagnostics 两条命令均 `ok=true`。
+
 # 推荐下一步
 
-优先做 Phase 7。理由是核心一致性链路已经通过单测、MySQL DDL 验证和真实 BC smoke；没有诊断/恢复入口就直接扩大测试，会让后续问题只能靠查库和翻日志定位，成本高且容易误操作。
+优先进入低风险业务插件试点。理由是核心一致性链路、诊断入口、schema 护栏、BC smoke 和统一发布 smoke 都已经通过；下一类风险在下游插件是否严格遵守 `knowledge/09-player-state-integration-contract.md` 的 READY 门闸、失败态和保存语义。

@@ -2,7 +2,7 @@
 title: Player State V2 Rollout Checklist
 type: checklist
 repo: LmCore-v2
-last_verified: 2026-04-26
+last_verified: 2026-04-27
 ---
 
 # 目标
@@ -59,16 +59,16 @@ mvn test
 mvn package
 mvn -f waterfall-bridge/pom.xml test
 mvn -f waterfall-bridge/pom.xml package
-powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateMySqlSchema.ps1" -Json
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateV2ReleaseSmoke.ps1"
 ```
 
 有 test-cell 环境时额外跑：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario success -PlayerName Bot -TargetServer cell-03
-powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1" -SkipBuild -Json
 ```
+
+统一发布 smoke 会顺序覆盖：MySQL schema 迁移、Waterfall bridge smoke 脚本契约、真实 BC `success`、真实 BC `source-timeout`、以及 LmCore `/lmcore status` 与 `/lmcore playerstate schema` 诊断。
 
 # 灰度顺序
 
