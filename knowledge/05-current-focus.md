@@ -30,10 +30,12 @@ last_verified: 2026-04-25
 - 当前仓库的本地部署动作挂在 `mvn package`，不是 `mvn compile`。
 - 玩家状态跨服交接采用逻辑租约 + revision 校验 + handoff + Waterfall 转服前屏障，不使用长事务数据库锁。
 - Bukkit 1.12.2 plugin message channel 限制 20 字符，玩家状态转服屏障默认使用 `LmCorePS`，两端必须保持一致。
-- Waterfall 转服屏障只接受 `releaseAll(playerId, true, timeout)` 返回 true 作为放行条件；dirty 保存失败或源服无法删除 session 时必须取消本次转服。
-- 玩家状态转服请求复用 `server.proxy-bridge.shared-secret` / `listener.shared-secret` 做 HMAC 签名；后端 shared secret 为空时 Bukkit 屏障会禁用，避免客户端伪造 plugin message 触发 release。
+- Waterfall 转服屏障现在走 `prepare-transfer-intent`：源服只保存 dirty 状态并写入 `TRANSFER_READY` intent，不在代理放行前删除数据库 session。
+- target 服加载时按 `pluginKey/stateKey/transferId + lease_epoch` fencing 消费 intent；同一次代理 transfer 下的多个 `PlayerStateHandle` 必须各自有独立 intent 行。
+- 玩家状态转服请求复用 `server.proxy-bridge.shared-secret` / `listener.shared-secret` 做 HMAC 签名；后端 shared secret 为空时 Bukkit 屏障会禁用，避免客户端伪造 plugin message 触发 prepare。
 - 玩家状态后台执行器现在支持多 worker：同一玩家仍按 `playerOperations` 串行，不同玩家可并行，避免单个慢 MySQL 操作拖住全服状态任务。
 - 玩家状态框架会对通过它取得的 JDBC `Statement` / `PreparedStatement` 设置 `player-state.sql-query-timeout-seconds`，并把协调表显式建为 InnoDB，降低 MySQL 内部锁等待拖垮转服屏障的概率。
+- `player-state.transfer-reaper-interval-seconds` 定期把过期 transfer intent 标为 `EXPIRED`，并刷新 `/lmcore status` 的 transfer 状态统计。
 
 # 当前最需要注意
 

@@ -303,7 +303,7 @@ if ($HasPlayer -and $HasTarget) {
 }
 
 Write-Host ""
-Write-Host "[LmCore] Expected result: transfer succeeds only after source Bukkit acknowledges player-state release."
+Write-Host "[LmCore] Expected result: transfer succeeds only after source Bukkit prepares player-state transfer intent."
 Write-Host "[LmCore] Failure result: transfer is cancelled and the configured player-state fail message is shown."
 if ($UseTestCellBc) {
     Write-Host "[LmCore] Test-cell mode command template: lmcorebridge send {target}"

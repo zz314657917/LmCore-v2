@@ -32,7 +32,7 @@ server-groups:
   groups: {}
 
 player-state-transfer-barrier:
-  # 启用后，玩家转服前先要求源服保存并释放 LmCore 玩家状态；失败会取消本次转服。
+  # 启用后，玩家转服前先要求源服保存并 prepare LmCore 玩家状态；失败会取消本次转服。
   # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。
   enabled: true
   timeout-ms: 5000

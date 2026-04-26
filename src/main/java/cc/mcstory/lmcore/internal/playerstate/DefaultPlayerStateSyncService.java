@@ -57,6 +57,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private static final int MAX_WORKER_THREADS = 16;
     private static final int EXECUTOR_QUEUE_CAPACITY = 1024;
     private static final int DEFAULT_SQL_QUERY_TIMEOUT_SECONDS = 5;
+    private static final int DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS = 30;
 
     private final Plugin corePlugin;
     private final Logger logger;
@@ -71,9 +72,12 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private volatile long defaultHandoffWaitMillis = PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS;
     private volatile long defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
     private volatile int queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
+    private volatile int transferReaperIntervalSeconds = DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS;
+    private volatile TransferDiagnostics transferDiagnostics = TransferDiagnostics.empty();
     private volatile RedisSubscription redisSubscription;
     private volatile RedisSubscription handoffSubscription;
     private volatile BukkitTask heartbeatTask;
+    private volatile BukkitTask transferReaperTask;
 
     public DefaultPlayerStateSyncService(Plugin corePlugin,
                                          DatabaseRegistryService databases,
@@ -181,6 +185,8 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
             queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
             configureWorkerThreads(DEFAULT_WORKER_THREADS);
+            transferReaperIntervalSeconds = DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS;
+            configureTransferReaper();
             return;
         }
         defaultHandoffWaitMillis = positiveLong(
@@ -196,6 +202,11 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 DEFAULT_SQL_QUERY_TIMEOUT_SECONDS
         ));
         configureWorkerThreads(config.getInt("player-state.worker-threads", DEFAULT_WORKER_THREADS));
+        transferReaperIntervalSeconds = Math.max(0, config.getInt(
+                "player-state.transfer-reaper-interval-seconds",
+                DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS
+        ));
+        configureTransferReaper();
     }
 
     @Override
@@ -226,6 +237,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 + ", pending-tasks=" + executor.getQueue().size()
                 + ", queue-remaining=" + executor.getQueue().remainingCapacity()
                 + ", sql-timeout-seconds=" + queryTimeoutSeconds
+                + ", transfer-reaper-interval-seconds=" + transferReaperIntervalSeconds
                 + ", redis-handles=" + redisHandles;
     }
 
@@ -235,6 +247,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         lines.add("详细状态: " + statusMessage());
         lines.add("Redis 广播 topic: " + PLAYER_STATE_TOPIC + ", handoff-topic: " + PLAYER_STATE_HANDOFF_TOPIC
                 + ", service=" + (redis == null ? "missing" : redis.statusMessage()));
+        lines.add("Transfer intents: " + transferDiagnostics.describe());
         return lines;
     }
 
@@ -258,15 +271,26 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                                    String targetServerId,
                                    long deadlineAt,
                                    long timeoutMillis) {
+        return prepareTransfer(playerId, transferId, transferId, targetServerId, deadlineAt, timeoutMillis);
+    }
+
+    @Override
+    public boolean prepareTransfer(UUID playerId,
+                                   String transferId,
+                                   String fencingToken,
+                                   String targetServerId,
+                                   long deadlineAt,
+                                   long timeoutMillis) {
         if (playerId == null) {
             throw new IllegalArgumentException("playerId is null");
         }
         String actualTransferId = requireValue(transferId, "transferId");
+        String actualFencingToken = requireValue(fencingToken, "fencingToken");
         String actualTargetServerId = requireValue(targetServerId, "targetServerId");
         List<StateHandleImpl<?>> prepared = new ArrayList<StateHandleImpl<?>>();
         boolean success = true;
         for (StateHandleImpl<?> handle : handles.values()) {
-            if (handle.prepareTransfer(playerId, actualTransferId, actualTargetServerId, deadlineAt, timeoutMillis)) {
+            if (handle.prepareTransfer(playerId, actualTransferId, actualFencingToken, actualTargetServerId, deadlineAt, timeoutMillis)) {
                 prepared.add(handle);
                 continue;
             }
@@ -298,6 +322,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             handoffSubscription = null;
         }
         stopLeaseHeartbeat();
+        stopTransferReaper();
         for (StateHandleImpl<?> handle : handles.values()) {
             handle.clearLocalState();
         }
@@ -309,6 +334,47 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         for (StateHandleImpl<?> handle : handles.values()) {
             handle.heartbeatActiveSessions();
         }
+    }
+
+    int reapExpiredTransfers() {
+        long now = System.currentTimeMillis();
+        int expired = 0;
+        int scannedDatabases = 0;
+        String lastError = "none";
+        TransferDiagnostics aggregate = TransferDiagnostics.emptyMutable();
+        Map<String, StateHandleImpl<?>> databaseHandles = new LinkedHashMap<String, StateHandleImpl<?>>();
+        for (StateHandleImpl<?> handle : handles.values()) {
+            DatabaseService database = handle.databaseService();
+            if (database == null || !database.isAvailable()) {
+                continue;
+            }
+            databaseHandles.putIfAbsent(handle.coordinatorKey(database), handle);
+        }
+        for (StateHandleImpl<?> handle : databaseHandles.values()) {
+            DatabaseService database = handle.databaseService();
+            if (database == null || !database.isAvailable()) {
+                continue;
+            }
+            try {
+                handle.ensureCoordinatorTables(database);
+                try (Connection connection = handle.openConnection(database)) {
+                    expired += PlayerStateTransferIntentStore.markExpired(connection, now);
+                    aggregate.add(PlayerStateTransferIntentStore.countByState(connection));
+                    String databaseLastError = PlayerStateTransferIntentStore.latestErrorSummary(connection);
+                    if (!"none".equals(databaseLastError)) {
+                        lastError = databaseLastError;
+                    }
+                    scannedDatabases++;
+                }
+            } catch (Exception exception) {
+                lastError = safeMessage(exception);
+                logger.warning("LmCore PlayerStateSync transfer reaper failed for "
+                        + handle.pluginKey + "/" + handle.stateKey() + ": " + safeMessage(exception));
+            }
+        }
+        aggregate.finish(scannedDatabases, expired, now, lastError);
+        transferDiagnostics = aggregate;
+        return expired;
     }
 
     private void subscribeRedis() {
@@ -442,6 +508,32 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             }, LEASE_HEARTBEAT_INTERVAL_TICKS, LEASE_HEARTBEAT_INTERVAL_TICKS);
         } catch (Throwable ignored) {
             heartbeatTask = null;
+        }
+    }
+
+    private void configureTransferReaper() {
+        stopTransferReaper();
+        if (transferReaperIntervalSeconds <= 0) {
+            return;
+        }
+        try {
+            long periodTicks = Math.max(20L, transferReaperIntervalSeconds * 20L);
+            transferReaperTask = Bukkit.getScheduler().runTaskTimerAsynchronously(corePlugin, new Runnable() {
+                @Override
+                public void run() {
+                    reapExpiredTransfers();
+                }
+            }, periodTicks, periodTicks);
+        } catch (Throwable ignored) {
+            transferReaperTask = null;
+        }
+    }
+
+    private void stopTransferReaper() {
+        BukkitTask current = transferReaperTask;
+        transferReaperTask = null;
+        if (current != null) {
+            current.cancel();
         }
     }
 
@@ -603,6 +695,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
         private boolean prepareTransfer(UUID playerId,
                                         String transferId,
+                                        String fencingToken,
                                         String targetServerId,
                                         long deadlineAt,
                                         long timeoutMillis) {
@@ -618,7 +711,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             CompletableFuture<Boolean> future = enqueue(playerId, new TaskSupplier<Boolean>() {
                 @Override
                 public Boolean get() throws Exception {
-                    return prepareTransferNow(playerId, entry, transferId, targetServerId, deadlineAt, deadline);
+                    return prepareTransferNow(playerId, entry, transferId, fencingToken, targetServerId, deadlineAt, deadline);
                 }
             });
             return Boolean.TRUE.equals(awaitReleaseBoolean(future, deadline, actualTimeout, "prepareTransfer"));
@@ -668,10 +761,26 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             try {
                 ensureCoordinatorTables(database);
                 try (Connection connection = openConnection(database)) {
-                    PlayerStateTransferIntentStore.markFailed(connection, transferId, errorCode);
+                    PlayerStateTransferIntentStore.markFailed(connection, pluginKey, stateKey(), transferId, errorCode);
                 }
             } catch (Exception exception) {
                 logger.warning("LmCore PlayerStateSync failed to mark transfer intent failed for "
+                        + pluginKey + "/" + stateKey() + "/" + transferId + ": " + safeMessage(exception));
+            }
+        }
+
+        private void markTransferIntentExpired(String transferId) {
+            DatabaseService database = databaseService();
+            if (database == null || !database.isAvailable()) {
+                return;
+            }
+            try {
+                ensureCoordinatorTables(database);
+                try (Connection connection = openConnection(database)) {
+                    PlayerStateTransferIntentStore.markExpired(connection, pluginKey, stateKey(), transferId);
+                }
+            } catch (Exception exception) {
+                logger.warning("LmCore PlayerStateSync failed to mark transfer intent expired for "
                         + pluginKey + "/" + stateKey() + "/" + transferId + ": " + safeMessage(exception));
             }
         }
@@ -706,6 +815,9 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             while (true) {
                 long now = System.currentTimeMillis();
                 SessionRow current = currentSessionRow(database, playerId);
+                if (isTransferReady(current)) {
+                    return loadFromPreparedTransfer(database, playerId, entry, current, newSessionId, now);
+                }
                 if (current != null
                         && !serverIdentity.serverId().equalsIgnoreCase(current.ownerServerId)
                         && !leaseExpired(current, now)) {
@@ -769,6 +881,64 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             }
         }
 
+        private PlayerStateLoadState loadFromPreparedTransfer(DatabaseService database,
+                                                              UUID playerId,
+                                                              Entry<T> entry,
+                                                              SessionRow prepared,
+                                                              String newSessionId,
+                                                              long now) throws Exception {
+            try (Connection connection = openConnection(database)) {
+                connection.setAutoCommit(false);
+                try {
+                    PreparedTransferAcquireResult acquired = tryConsumePreparedTransfer(connection, playerId, prepared, newSessionId, now);
+                    if (!acquired.acquired) {
+                        connection.rollback();
+                        if (PlayerStateTransferIntentStore.ERROR_DEADLINE_EXPIRED.equals(acquired.errorCode)) {
+                            markTransferIntentExpired(prepared.transferId);
+                        }
+                        synchronized (entry) {
+                            entry.lastError = acquired.errorCode;
+                            entry.loadState = PlayerStateLoadState.FAILED;
+                        }
+                        return entry.loadState;
+                    }
+
+                    long revision = currentRevision(connection, playerId);
+                    T snapshot = store.load(connection, playerId);
+                    if (!touchSession(connection, playerId, newSessionId, acquired.leaseEpoch, "READY", now)) {
+                        connection.rollback();
+                        synchronized (entry) {
+                            entry.loadState = PlayerStateLoadState.STALE;
+                            entry.lastError = "session superseded during transfer consume";
+                        }
+                        return entry.loadState;
+                    }
+                    if (!PlayerStateTransferIntentStore.markCommitted(connection, pluginKey, stateKey(), prepared.transferId, now)) {
+                        connection.rollback();
+                        synchronized (entry) {
+                            entry.lastError = "transfer intent was not ready during commit";
+                            entry.loadState = PlayerStateLoadState.FAILED;
+                        }
+                        return entry.loadState;
+                    }
+                    connection.commit();
+                    synchronized (entry) {
+                        entry.sessionId = newSessionId;
+                        entry.leaseEpoch = acquired.leaseEpoch;
+                        entry.revision = revision;
+                        entry.snapshot = snapshot;
+                        entry.dirty = false;
+                        entry.lastError = null;
+                        entry.loadState = PlayerStateLoadState.READY;
+                    }
+                    return entry.loadState;
+                } catch (Exception exception) {
+                    rollbackQuietly(connection);
+                    throw exception;
+                }
+            }
+        }
+
         private void handleHandoffRequest(UUID playerId) {
             Entry<T> entry = entries.get(playerId);
             if (entry == null) {
@@ -813,6 +983,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         private boolean prepareTransferNow(UUID playerId,
                                            Entry<T> entry,
                                            String transferId,
+                                           String fencingToken,
                                            String targetServerId,
                                            long deadlineAt,
                                            ReleaseDeadline deadline) throws Exception {
@@ -847,7 +1018,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 return false;
             }
             ensureCoordinatorTables(database);
-            ensureTransferIntentRequested(database, playerId, transferId, targetServerId, deadlineAt);
+            ensureTransferIntentRequested(database, playerId, transferId, fencingToken, targetServerId, deadlineAt);
 
             long now = System.currentTimeMillis();
             long nextRevision = expectedRevision;
@@ -899,7 +1070,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                         }
                         return false;
                     }
-                    if (!PlayerStateTransferIntentStore.markReady(connection, transferId, now)) {
+                    if (!PlayerStateTransferIntentStore.markReady(connection, pluginKey, stateKey(), transferId, now)) {
                         connection.rollback();
                         markTransferIntentFailed(transferId, "INTENT_NOT_REQUESTED");
                         return false;
@@ -1430,7 +1601,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
         private SessionRow currentSessionRow(Connection connection, UUID playerId) throws SQLException {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT session_id, owner_server_id, load_state, touched_at, lease_epoch " +
+                    "SELECT session_id, owner_server_id, load_state, touched_at, lease_epoch, transfer_id " +
                             "FROM lmcore_player_state_session WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
                 statement.setString(1, pluginKey);
                 statement.setString(2, stateKey());
@@ -1444,7 +1615,8 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                             resultSet.getString("owner_server_id"),
                             resultSet.getString("load_state"),
                             resultSet.getLong("touched_at"),
-                            resultSet.getLong("lease_epoch")
+                            resultSet.getLong("lease_epoch"),
+                            resultSet.getString("transfer_id")
                     );
                 }
             }
@@ -1453,6 +1625,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         private void ensureTransferIntentRequested(DatabaseService database,
                                                    UUID playerId,
                                                    String transferId,
+                                                   String fencingToken,
                                                    String targetServerId,
                                                    long deadlineAt) throws SQLException {
             long now = System.currentTimeMillis();
@@ -1460,12 +1633,14 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 connection.setAutoCommit(false);
                 try {
                     PlayerStateTransferIntentStore.createIfAbsent(connection, new PlayerStateTransferIntent(
+                            pluginKey,
+                            stateKey(),
                             transferId,
                             playerId,
                             serverIdentity.serverId(),
                             targetServerId,
                             PlayerStateTransferIntentStore.STATE_REQUESTED,
-                            transferId,
+                            fencingToken,
                             now,
                             deadlineAt,
                             null,
@@ -1499,6 +1674,70 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 statement.setLong(8, leaseEpoch);
                 return statement.executeUpdate() > 0;
             }
+        }
+
+        private boolean isTransferReady(SessionRow current) {
+            return current != null
+                    && "TRANSFER_READY".equalsIgnoreCase(current.loadState)
+                    && current.transferId != null;
+        }
+
+        private PreparedTransferAcquireResult tryConsumePreparedTransfer(Connection connection,
+                                                                         UUID playerId,
+                                                                         SessionRow prepared,
+                                                                         String newSessionId,
+                                                                         long acquiredAt) throws SQLException {
+            if (prepared.transferId == null) {
+                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_ID_MISSING");
+            }
+            PlayerStateTransferIntent intent = PlayerStateTransferIntentStore.find(connection, pluginKey, stateKey(), prepared.transferId);
+            if (intent == null) {
+                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_INTENT_MISSING");
+            }
+            if (!playerId.equals(intent.playerId())) {
+                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_PLAYER_MISMATCH");
+            }
+            if (!prepared.ownerServerId.equalsIgnoreCase(intent.sourceServerId())) {
+                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_SOURCE_MISMATCH");
+            }
+            if (!PlayerStateTransferIntentStore.STATE_READY.equals(intent.state())) {
+                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_NOT_READY");
+            }
+            if (intent.deadlineAt() <= acquiredAt) {
+                return new PreparedTransferAcquireResult(false, 0L, PlayerStateTransferIntentStore.ERROR_DEADLINE_EXPIRED);
+            }
+            if (!serverIdentity.serverId().equalsIgnoreCase(intent.targetServerId())) {
+                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_TARGET_MISMATCH");
+            }
+
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE lmcore_player_state_session " +
+                            "SET session_id = ?, owner_server_id = ?, load_state = ?, acquired_at = ?, touched_at = ?, transfer_id = NULL, lease_epoch = lease_epoch + 1 " +
+                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND owner_server_id = ? " +
+                            "AND load_state = ? AND transfer_id = ? AND lease_epoch = ?")) {
+                statement.setString(1, newSessionId);
+                statement.setString(2, serverIdentity.serverId());
+                statement.setString(3, "LOADING");
+                statement.setLong(4, acquiredAt);
+                statement.setLong(5, acquiredAt);
+                statement.setString(6, pluginKey);
+                statement.setString(7, stateKey());
+                statement.setString(8, playerId.toString());
+                statement.setString(9, prepared.sessionId);
+                statement.setString(10, prepared.ownerServerId);
+                statement.setString(11, "TRANSFER_READY");
+                statement.setString(12, prepared.transferId);
+                statement.setLong(13, prepared.leaseEpoch);
+                if (statement.executeUpdate() <= 0) {
+                    return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_SESSION_STALE");
+                }
+            }
+
+            SessionRow acquired = currentSessionRow(connection, playerId);
+            if (acquired != null && newSessionId.equals(acquired.sessionId)) {
+                return new PreparedTransferAcquireResult(true, acquired.leaseEpoch, null);
+            }
+            return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_SESSION_STALE");
         }
 
         private SessionAcquireResult tryAcquireSession(Connection connection, UUID playerId, String sessionId, long acquiredAt) throws SQLException {
@@ -1760,13 +1999,15 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             private final String loadState;
             private final long touchedAt;
             private final long leaseEpoch;
+            private final String transferId;
 
-            private SessionRow(String sessionId, String ownerServerId, String loadState, long touchedAt, long leaseEpoch) {
+            private SessionRow(String sessionId, String ownerServerId, String loadState, long touchedAt, long leaseEpoch, String transferId) {
                 this.sessionId = sessionId;
                 this.ownerServerId = ownerServerId;
                 this.loadState = loadState;
                 this.touchedAt = touchedAt;
                 this.leaseEpoch = leaseEpoch;
+                this.transferId = transferId;
             }
         }
 
@@ -1779,10 +2020,76 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 this.leaseEpoch = leaseEpoch;
             }
         }
+
+        private final class PreparedTransferAcquireResult {
+            private final boolean acquired;
+            private final long leaseEpoch;
+            private final String errorCode;
+
+            private PreparedTransferAcquireResult(boolean acquired, long leaseEpoch, String errorCode) {
+                this.acquired = acquired;
+                this.leaseEpoch = leaseEpoch;
+                this.errorCode = errorCode;
+            }
+        }
     }
 
     private interface TaskSupplier<R> {
         R get() throws Exception;
+    }
+
+    private static final class TransferDiagnostics {
+        private int requested;
+        private int ready;
+        private int committed;
+        private int failed;
+        private int expired;
+        private int scannedDatabases;
+        private int lastExpired;
+        private long lastScanAt;
+        private String lastError = "none";
+
+        private static TransferDiagnostics empty() {
+            TransferDiagnostics diagnostics = new TransferDiagnostics();
+            diagnostics.lastError = "none";
+            return diagnostics;
+        }
+
+        private static TransferDiagnostics emptyMutable() {
+            return empty();
+        }
+
+        private void add(Map<String, Integer> counts) {
+            requested += count(counts, PlayerStateTransferIntentStore.STATE_REQUESTED);
+            ready += count(counts, PlayerStateTransferIntentStore.STATE_READY);
+            committed += count(counts, PlayerStateTransferIntentStore.STATE_COMMITTED);
+            failed += count(counts, PlayerStateTransferIntentStore.STATE_FAILED);
+            expired += count(counts, PlayerStateTransferIntentStore.STATE_EXPIRED);
+        }
+
+        private void finish(int scannedDatabases, int lastExpired, long lastScanAt, String lastError) {
+            this.scannedDatabases = scannedDatabases;
+            this.lastExpired = lastExpired;
+            this.lastScanAt = lastScanAt;
+            this.lastError = lastError == null || lastError.trim().isEmpty() ? "none" : lastError;
+        }
+
+        private String describe() {
+            return "REQUESTED=" + requested
+                    + ", READY=" + ready
+                    + ", COMMITTED=" + committed
+                    + ", FAILED=" + failed
+                    + ", EXPIRED=" + expired
+                    + ", scanned-databases=" + scannedDatabases
+                    + ", last-expired=" + lastExpired
+                    + ", last-scan-at=" + lastScanAt
+                    + ", last-error=" + lastError;
+        }
+
+        private static int count(Map<String, Integer> counts, String state) {
+            Integer value = counts == null ? null : counts.get(state);
+            return value == null ? 0 : value.intValue();
+        }
     }
 
     private static final class Entry<T> {

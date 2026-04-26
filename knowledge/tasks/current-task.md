@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase3-implemented
+status: phase6-verified
 last_verified: 2026-04-26
 ---
 
@@ -27,11 +27,17 @@ last_verified: 2026-04-26
 
 # 当前状态
 
-Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare 都已实现并通过测试。Phase 1 实施计划保留在：
+Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 1 实施计划保留在：
 
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
 Phase 3 已把 Bukkit source 屏障从直接 `releaseAll` 切到 `prepareTransfer`。prepare 成功会保存 dirty snapshot、标记 session `TRANSFER_READY`、写入 `transfer_id`，并移除源服本地 entry；prepare 失败会标记 intent `FAILED` 并回滚已标记 session。
+
+Phase 4 已让 target load 消费 `TRANSFER_READY`：只有 intent 目标服等于本服时，才会用 `session_id + transfer_id + lease_epoch` 原子接管 session、递增 `lease_epoch`、加载业务快照，并在同一事务内把 session 标为 `READY`、intent 标为 `COMMITTED`。错误目标服快速 fail-closed，过期 intent 标为 `EXPIRED` 且不接管。
+
+Phase 5 已让 Waterfall 发出 `prepare-transfer-intent`，协议版本仍为 `2`。新请求包含独立 `transferId`、`fencingToken`、`deadlineAt`，并把这些字段纳入 HMAC；Bukkit 侧 source listener 读取后调用六参数 `prepareTransfer`，把 fencing token 存入 transfer intent。Bukkit 侧仍保留旧 `prepare-transfer` 解码兼容，旧请求会把 `requestId` 映射为 transfer/fencing 字段。
+
+Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds` 控制定时标记过期 intent，并刷新 `/lmcore status` 的 `Transfer intents` 统计。自审发现并修复一个 V2 结构风险：同一次代理 transfer 会被多个 `PlayerStateHandle` 复用，transfer intent 表必须按 `(plugin_key, state_key, transfer_id)` 分行，否则第一个 handle commit 后后续 handle 会失败；旧 `transfer_id` 单列主键表已有迁移测试覆盖。
 
 # Phase 1 关键验收
 
@@ -50,7 +56,28 @@ Phase 3 已把 Bukkit source 屏障从直接 `releaseAll` 切到 `prepareTransfe
 - `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，3 tests。
 - `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#coordinatorCreatesTransferIntentTable" test`：通过，1 test。
 - `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#prepareTransferFlushesDirtySnapshotAndKeepsSessionForTarget+prepareTransferFailsClosedWhenDirtySaveFails" test`：通过，2 tests。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferIntentAndCommitsIt" test`：先失败后通过，覆盖 Phase 4 红绿测试。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferIntentAndCommitsIt+wrongTargetCannotConsumePreparedTransferIntent+targetDoesNotConsumeExpiredPreparedTransferIntent" test`：通过，3 tests。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，34 tests。
+- `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，4 tests。
+- `mvn test`：通过，54 tests。
+- `mvn -f waterfall-bridge/pom.xml test`：通过，9 tests。
+- `mvn "-Dtest=PlayerStateTransferMessagesTest#prepareTransferIntentRequestDecodesTransferFieldsAndDeadline+prepareTransferIntentRejectsTokenThatDoesNotSignDeadline" test`：先失败后通过，覆盖 Bukkit intent 协议红绿测试。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#prepareTransferStoresProxyFencingToken" test`：先失败后通过，覆盖 source prepare 存储代理 fencing token。
+- `mvn -f waterfall-bridge/pom.xml "-Dtest=PlayerStateTransferBarrierTest#transferRequestUsesIntentModePayload" test`：先失败后通过，覆盖 Waterfall 发包切到 intent mode。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferForMultipleStateHandles" test`：先失败后通过，覆盖多 `PlayerStateHandle` 共用代理 transferId 时逐状态消费 intent。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#transferReaperExpiresOpenIntentsAndUpdatesStatus" test`：先缺方法失败后通过，覆盖 reaper 过期标记和 status 统计。
+- `mvn "-Dtest=PlayerStateTransferIntentStoreTest#oldTransferIntentTableIsMigratedForScopedRows" test`：先旧表缺 scoped 列失败后通过，覆盖旧 transfer 表迁移。
+- `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，5 tests。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，37 tests。
+- `mvn test`：通过，60 tests。
+- `mvn -f waterfall-bridge/pom.xml test`：通过，10 tests。
+- `powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -PlayerName Bot -TargetServer cell-03`：通过，脚本输出 prepare intent 期望文案和 bot/控制台命令。
+- `mvn package`：通过，60 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
+- `mvn -f waterfall-bridge/pom.xml package`：通过，10 tests，并按现有 Maven 配置复制 Waterfall bridge jar 到本地 Paper 插件目录。
+- `powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -PlayerName Bot -TargetServer cell-03`：通过，真实 BC test-cell 完成 `cell-02 -> cell-03` 跨服，并完成 stop/restore/release 清理。
+- 临时 Java/JDBC 验证器直连 `127.0.0.1:3306` MySQL：通过，旧 `PRIMARY KEY (transfer_id)` 的 `lmcore_player_state_transfer` 可迁移为 `PRIMARY KEY (plugin_key, state_key, transfer_id)`；同一 `transfer_id` 不同 `state_key` 可共存，完全重复复合键被 MySQL 拒绝。
 
 # 下一步
 
-进入 Phase 4：target load 消费 transfer intent，只允许目标服用 `transfer_id + lease_epoch` 原子接管 session。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+收尾：复查 diff/status 后提交 `F:/mcplugins/LmCore-v2` 当前分支；继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

@@ -495,6 +495,192 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void prepareTransferStoresProxyFencingToken() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        String transferId = "00000000-0000-0000-0000-00000000aa12";
+
+        assertTrue(service.prepareTransfer(PLAYER_ID, transferId, "fence-12", "server-b", System.currentTimeMillis() + 5000L, 5000L));
+
+        assertEquals("fence-12", readTransferFencingToken(transferId));
+        assertEquals(PlayerStateTransferIntentStore.STATE_READY, readTransferIntentState(transferId));
+    }
+
+    @Test
+    public void targetConsumesPreparedTransferIntentAndCommitsIt() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L, 50L, 60000L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> updated = new HashMap<String, Integer>();
+        updated.put("transfer-consume", 503);
+        handleA.setSnapshot(PLAYER_ID, updated);
+        String transferId = "00000000-0000-0000-0000-00000000aa03";
+        assertTrue(serverA.prepareTransfer(PLAYER_ID, transferId, "server-b", System.currentTimeMillis() + 5000L, 5000L));
+        String sourceSessionId = readSessionId(PLAYER_ID);
+        long preparedEpoch = readLeaseEpoch(PLAYER_ID);
+
+        assertEquals(PlayerStateLoadState.READY, handleB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        assertEquals(Integer.valueOf(503), handleB.snapshot(PLAYER_ID).get("transfer-consume"));
+        assertEquals("server-b", readSessionOwner(PLAYER_ID));
+        assertEquals("READY", readSessionLoadState(PLAYER_ID));
+        assertNull(readSessionTransferId(PLAYER_ID));
+        assertTrue("target takeover should increment lease_epoch", readLeaseEpoch(PLAYER_ID) > preparedEpoch);
+        assertTrue("target should use a fresh session id", !sourceSessionId.equals(readSessionId(PLAYER_ID)));
+        assertEquals(PlayerStateTransferIntentStore.STATE_COMMITTED, readTransferIntentState(transferId));
+    }
+
+    @Test
+    public void targetConsumesPreparedTransferForMultipleStateHandles() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions levelOptions = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L, 50L, 60000L);
+        PlayerStateSyncOptions titleOptions = new PlayerStateSyncOptions("skill-title-levels", false, true, 3000L, 50L, 60000L);
+        org.bukkit.plugin.Plugin owner = fakePlugin("LmSkillView");
+        PlayerStateHandle<Map<String, Integer>> levelsA = serverA.register(owner, new SkillLevelsStore(), levelOptions);
+        PlayerStateHandle<Map<String, Integer>> titlesA = serverA.register(owner, new SkillTitlesStore(), titleOptions);
+        PlayerStateHandle<Map<String, Integer>> levelsB = serverB.register(owner, new SkillLevelsStore(), levelOptions);
+        PlayerStateHandle<Map<String, Integer>> titlesB = serverB.register(owner, new SkillTitlesStore(), titleOptions);
+
+        assertEquals(PlayerStateLoadState.READY, levelsA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        assertEquals(PlayerStateLoadState.READY, titlesA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> levelUpdate = new HashMap<String, Integer>();
+        levelUpdate.put("multi-level", 601);
+        levelsA.setSnapshot(PLAYER_ID, levelUpdate);
+        Map<String, Integer> titleUpdate = new HashMap<String, Integer>();
+        titleUpdate.put("multi-title", 602);
+        titlesA.setSnapshot(PLAYER_ID, titleUpdate);
+        String transferId = "00000000-0000-0000-0000-00000000aa13";
+
+        assertTrue(serverA.prepareTransfer(PLAYER_ID, transferId, "server-b", System.currentTimeMillis() + 5000L, 5000L));
+
+        assertEquals(PlayerStateLoadState.READY, levelsB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        assertEquals(PlayerStateLoadState.READY, titlesB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        assertEquals(Integer.valueOf(601), levelsB.snapshot(PLAYER_ID).get("multi-level"));
+        assertEquals(Integer.valueOf(602), titlesB.snapshot(PLAYER_ID).get("multi-title"));
+        assertEquals(2, countTransferIntentState(transferId, PlayerStateTransferIntentStore.STATE_COMMITTED));
+    }
+
+    @Test
+    public void wrongTargetCannotConsumePreparedTransferIntent() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverC = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreC"),
+                databases,
+                new TestServerIdentity("server-c"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleC = serverC.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        String transferId = "00000000-0000-0000-0000-00000000aa04";
+        assertTrue(serverA.prepareTransfer(PLAYER_ID, transferId, "server-b", System.currentTimeMillis() + 5000L, 5000L));
+        long startedAt = System.nanoTime();
+
+        assertEquals(PlayerStateLoadState.FAILED, handleC.ensureLoaded(PLAYER_ID).get(1, TimeUnit.SECONDS));
+
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+        assertTrue("wrong target should fail without waiting for handoff timeout", elapsedMillis < 500L);
+        assertEquals("server-a", readSessionOwner(PLAYER_ID));
+        assertEquals("TRANSFER_READY", readSessionLoadState(PLAYER_ID));
+        assertEquals(transferId, readSessionTransferId(PLAYER_ID));
+        assertEquals(PlayerStateTransferIntentStore.STATE_READY, readTransferIntentState(transferId));
+
+        assertEquals(PlayerStateLoadState.READY, handleB.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        assertEquals("server-b", readSessionOwner(PLAYER_ID));
+        assertEquals(PlayerStateTransferIntentStore.STATE_COMMITTED, readTransferIntentState(transferId));
+    }
+
+    @Test
+    public void targetDoesNotConsumeExpiredPreparedTransferIntent() throws Exception {
+        DefaultPlayerStateSyncService serverA = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreA"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        DefaultPlayerStateSyncService serverB = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCoreB"),
+                databases,
+                new TestServerIdentity("server-b"),
+                redis,
+                json
+        );
+        PlayerStateSyncOptions options = new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L);
+        PlayerStateHandle<Map<String, Integer>> handleA = serverA.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+        PlayerStateHandle<Map<String, Integer>> handleB = serverB.register(fakePlugin("LmSkillView"), new SkillLevelsStore(), options);
+
+        assertEquals(PlayerStateLoadState.READY, handleA.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        String transferId = "00000000-0000-0000-0000-00000000aa05";
+        assertTrue(serverA.prepareTransfer(PLAYER_ID, transferId, "server-b", System.currentTimeMillis() - 1L, 5000L));
+
+        assertEquals(PlayerStateLoadState.FAILED, handleB.ensureLoaded(PLAYER_ID).get(1, TimeUnit.SECONDS));
+
+        assertEquals("server-a", readSessionOwner(PLAYER_ID));
+        assertEquals("TRANSFER_READY", readSessionLoadState(PLAYER_ID));
+        assertEquals(transferId, readSessionTransferId(PLAYER_ID));
+        assertEquals(PlayerStateTransferIntentStore.STATE_EXPIRED, readTransferIntentState(transferId));
+    }
+
+    @Test
     public void slowPlayerLoadDoesNotBlockUnrelatedPlayer() throws Exception {
         CountDownLatch firstLoadStarted = new CountDownLatch(1);
         CountDownLatch releaseFirstLoad = new CountDownLatch(1);
@@ -547,6 +733,64 @@ public class DefaultPlayerStateSyncServiceTest {
         assertTrue(recordingDatabase.queryTimeouts().contains(2));
         assertTrue(service.statusMessage().contains("worker-threads=2"));
         assertTrue(service.statusMessage().contains("sql-timeout-seconds=2"));
+    }
+
+    @Test
+    public void transferReaperExpiresOpenIntentsAndUpdatesStatus() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+        String expiredTransferId = "00000000-0000-0000-0000-00000000aa21";
+        String readyTransferId = "00000000-0000-0000-0000-00000000aa22";
+        try (Connection connection = DriverManager.getConnection(jdbcUrl)) {
+            PlayerStateTransferIntentStore.create(connection, new PlayerStateTransferIntent(
+                    "LmSkillView",
+                    "skill-upgrade-levels",
+                    expiredTransferId,
+                    PLAYER_ID,
+                    "server-a",
+                    "server-b",
+                    PlayerStateTransferIntentStore.STATE_REQUESTED,
+                    "token-expired",
+                    100L,
+                    200L,
+                    null,
+                    null,
+                    null
+            ));
+            PlayerStateTransferIntentStore.create(connection, new PlayerStateTransferIntent(
+                    "LmSkillView",
+                    "skill-upgrade-levels",
+                    readyTransferId,
+                    PLAYER_ID,
+                    "server-a",
+                    "server-b",
+                    PlayerStateTransferIntentStore.STATE_READY,
+                    "token-ready",
+                    100L,
+                    System.currentTimeMillis() + 60_000L,
+                    150L,
+                    null,
+                    null
+            ));
+        }
+
+        assertEquals(1, service.reapExpiredTransfers());
+
+        assertEquals(PlayerStateTransferIntentStore.STATE_EXPIRED, readTransferIntentState(expiredTransferId));
+        assertEquals(PlayerStateTransferIntentStore.STATE_READY, readTransferIntentState(readyTransferId));
+        String status = service.statusLines().toString();
+        assertTrue(status.contains("Transfer intents: REQUESTED=0, READY=1, COMMITTED=0, FAILED=0, EXPIRED=1"));
+        assertTrue(status.contains("last-expired=1"));
     }
 
     @Test
@@ -1018,6 +1262,11 @@ public class DefaultPlayerStateSyncServiceTest {
                     "skill_id VARCHAR(64) NOT NULL," +
                     "level INT NOT NULL," +
                     "PRIMARY KEY (uuid, skill_id))");
+            statement.execute("CREATE TABLE skill_titles (" +
+                    "uuid VARCHAR(36) NOT NULL," +
+                    "title_id VARCHAR(64) NOT NULL," +
+                    "level INT NOT NULL," +
+                    "PRIMARY KEY (uuid, title_id))");
         }
     }
 
@@ -1104,7 +1353,30 @@ public class DefaultPlayerStateSyncServiceTest {
     private String readTransferIntentState(String transferId) throws Exception {
         try (Connection connection = DriverManager.getConnection(jdbcUrl);
              PreparedStatement statement = connection.prepareStatement(
-                     "SELECT state FROM lmcore_player_state_transfer WHERE transfer_id = ?")) {
+                      "SELECT state FROM lmcore_player_state_transfer WHERE transfer_id = ?")) {
+            statement.setString(1, transferId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getString(1) : null;
+            }
+        }
+    }
+
+    private int countTransferIntentState(String transferId, String state) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM lmcore_player_state_transfer WHERE transfer_id = ? AND state = ?")) {
+            statement.setString(1, transferId);
+            statement.setString(2, state);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getInt(1) : 0;
+            }
+        }
+    }
+
+    private String readTransferFencingToken(String transferId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT fencing_token FROM lmcore_player_state_transfer WHERE transfer_id = ?")) {
             statement.setString(1, transferId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next() ? resultSet.getString(1) : null;
@@ -1231,6 +1503,46 @@ public class DefaultPlayerStateSyncServiceTest {
             }
             try (PreparedStatement insert = conn.prepareStatement(
                     "INSERT INTO skill_levels (uuid, skill_id, level) VALUES (?, ?, ?)")) {
+                for (Map.Entry<String, Integer> entry : snapshot.entrySet()) {
+                    insert.setString(1, playerId.toString());
+                    insert.setString(2, entry.getKey());
+                    insert.setInt(3, entry.getValue());
+                    insert.addBatch();
+                }
+                insert.executeBatch();
+            }
+        }
+    }
+
+    private static final class SkillTitlesStore implements PlayerStateStore<Map<String, Integer>> {
+        @Override
+        public String stateKey() {
+            return "skill-title-levels";
+        }
+
+        @Override
+        public Map<String, Integer> load(Connection conn, UUID playerId) throws Exception {
+            Map<String, Integer> result = new HashMap<String, Integer>();
+            try (PreparedStatement statement = conn.prepareStatement(
+                    "SELECT title_id, level FROM skill_titles WHERE uuid = ?")) {
+                statement.setString(1, playerId.toString());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    while (resultSet.next()) {
+                        result.put(resultSet.getString("title_id"), resultSet.getInt("level"));
+                    }
+                }
+            }
+            return result;
+        }
+
+        @Override
+        public void replace(Connection conn, UUID playerId, Map<String, Integer> snapshot) throws Exception {
+            try (PreparedStatement delete = conn.prepareStatement("DELETE FROM skill_titles WHERE uuid = ?")) {
+                delete.setString(1, playerId.toString());
+                delete.executeUpdate();
+            }
+            try (PreparedStatement insert = conn.prepareStatement(
+                    "INSERT INTO skill_titles (uuid, title_id, level) VALUES (?, ?, ?)")) {
                 for (Map.Entry<String, Integer> entry : snapshot.entrySet()) {
                     insert.setString(1, playerId.toString());
                     insert.setString(2, entry.getKey());

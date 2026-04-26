@@ -164,6 +164,7 @@ server:
     sync-display-name-with-proxy-id: false
 
 player-state:
+  transfer-reaper-interval-seconds: 30
   proxy-transfer-barrier:
     enabled: true
     timeout-ms: 5000
@@ -198,7 +199,9 @@ player-state-transfer-barrier:
 
 ### 玩家状态转服屏障
 
-启用 `player-state-transfer-barrier` 后，Waterfall 会在玩家从源服转到目标服前先向源服 LmCore 发送保存/释放请求。源服确认 `PlayerStateSyncService.releaseAll(playerId, true, timeout)` 成功后才重新发起转服；超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照。
+启用 `player-state-transfer-barrier` 后，Waterfall 会在玩家从源服转到目标服前先向源服 LmCore 发送 `prepare-transfer-intent`。源服保存 dirty 状态并写入 `TRANSFER_READY` intent 后，代理才重新发起转服；目标服加载时按 `pluginKey/stateKey/transferId + lease_epoch` fencing 原子接管。超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照或旧服迟到删除新 session。
+
+`player-state.transfer-reaper-interval-seconds` 会定期把过期 transfer intent 标记为 `EXPIRED`，并刷新 `/lmcore status` 中的 transfer 统计；配置为 `0` 可关闭定时 reaper。
 
 默认 plugin message channel 使用 `LmCorePS`，是为了兼容 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
 

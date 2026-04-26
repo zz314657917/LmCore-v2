@@ -19,6 +19,15 @@ public interface PlayerStateSyncService {
                                     String targetServerId,
                                     long deadlineAt,
                                     long timeoutMillis) {
+        return prepareTransfer(playerId, transferId, transferId, targetServerId, deadlineAt, timeoutMillis);
+    }
+
+    default boolean prepareTransfer(UUID playerId,
+                                    String transferId,
+                                    String fencingToken,
+                                    String targetServerId,
+                                    long deadlineAt,
+                                    long timeoutMillis) {
         return releaseAll(playerId, true, timeoutMillis);
     }
 }

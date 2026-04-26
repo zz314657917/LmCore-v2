@@ -116,12 +116,12 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
                 String code = "OK";
                 String message = "prepared";
                 try {
-                    long deadlineAt = request.requestedAt() + releaseTimeout;
                     prepared = playerStates.prepareTransfer(
                             playerId,
-                            request.requestId(),
+                            request.transferId(),
+                            request.fencingToken(),
                             request.targetServerId(),
-                            deadlineAt,
+                            request.deadlineAt(),
                             releaseTimeout
                     );
                     if (!prepared) {

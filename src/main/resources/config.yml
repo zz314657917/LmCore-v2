@@ -153,10 +153,12 @@ player-state:
   worker-threads: 2
   # 玩家状态内部 SQL 的单语句超时，单位秒；0 表示交给 JDBC 驱动默认值。
   sql-query-timeout-seconds: 5
+  # transfer intent 过期标记与状态统计刷新间隔，单位秒；0 表示关闭定时 reaper。
+  transfer-reaper-interval-seconds: 30
   # 玩家 quit/kick 时异步 flush/release 的等待时间，单位毫秒。
   disconnect-release-timeout-ms: 5000
   proxy-transfer-barrier:
-    # 启用后，Waterfall 转服前会先要求源服释放玩家状态，失败则取消本次转服。
+    # 启用后，Waterfall 转服前会先要求源服 prepare 玩家状态并写入 transfer intent，失败则取消本次转服。
     # 请求认证复用 server.proxy-bridge.shared-secret；为空时屏障会自动禁用。
     enabled: true
     timeout-ms: 5000

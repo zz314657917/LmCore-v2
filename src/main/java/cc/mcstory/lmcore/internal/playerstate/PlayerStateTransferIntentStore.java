@@ -6,6 +6,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class PlayerStateTransferIntentStore {
@@ -21,6 +25,8 @@ final class PlayerStateTransferIntentStore {
 
     static void ensureTable(Statement statement) throws SQLException {
         statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_transfer (" +
+                "plugin_key VARCHAR(64) NOT NULL," +
+                "state_key VARCHAR(64) NOT NULL," +
                 "transfer_id VARCHAR(36) NOT NULL," +
                 "player_uuid VARCHAR(36) NOT NULL," +
                 "source_server_id VARCHAR(64) NOT NULL," +
@@ -32,26 +38,31 @@ final class PlayerStateTransferIntentStore {
                 "prepared_at BIGINT," +
                 "committed_at BIGINT," +
                 "error_code VARCHAR(64)," +
-                "PRIMARY KEY (transfer_id)) ENGINE=InnoDB");
+                "PRIMARY KEY (plugin_key, state_key, transfer_id)) ENGINE=InnoDB");
+        ensureColumn(statement, "plugin_key", "VARCHAR(64) NOT NULL DEFAULT ''");
+        ensureColumn(statement, "state_key", "VARCHAR(64) NOT NULL DEFAULT ''");
+        ensureCompositePrimaryKey(statement);
     }
 
     static void create(Connection connection, PlayerStateTransferIntent intent) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "INSERT INTO lmcore_player_state_transfer " +
-                        "(transfer_id, player_uuid, source_server_id, target_server_id, state, fencing_token, " +
+                        "(plugin_key, state_key, transfer_id, player_uuid, source_server_id, target_server_id, state, fencing_token, " +
                         "requested_at, deadline_at, prepared_at, committed_at, error_code) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-            statement.setString(1, intent.transferId());
-            statement.setString(2, intent.playerId().toString());
-            statement.setString(3, intent.sourceServerId());
-            statement.setString(4, intent.targetServerId());
-            statement.setString(5, intent.state());
-            statement.setString(6, intent.fencingToken());
-            statement.setLong(7, intent.requestedAt());
-            statement.setLong(8, intent.deadlineAt());
-            setNullableLong(statement, 9, intent.preparedAt());
-            setNullableLong(statement, 10, intent.committedAt());
-            statement.setString(11, intent.errorCode());
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+            statement.setString(1, intent.pluginKey());
+            statement.setString(2, intent.stateKey());
+            statement.setString(3, intent.transferId());
+            statement.setString(4, intent.playerId().toString());
+            statement.setString(5, intent.sourceServerId());
+            statement.setString(6, intent.targetServerId());
+            statement.setString(7, intent.state());
+            statement.setString(8, intent.fencingToken());
+            statement.setLong(9, intent.requestedAt());
+            statement.setLong(10, intent.deadlineAt());
+            setNullableLong(statement, 11, intent.preparedAt());
+            setNullableLong(statement, 12, intent.committedAt());
+            statement.setString(13, intent.errorCode());
             statement.executeUpdate();
         }
     }
@@ -66,12 +77,17 @@ final class PlayerStateTransferIntentStore {
         }
     }
 
-    static PlayerStateTransferIntent find(Connection connection, String transferId) throws SQLException {
+    static PlayerStateTransferIntent find(Connection connection,
+                                          String pluginKey,
+                                          String stateKey,
+                                          String transferId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT transfer_id, player_uuid, source_server_id, target_server_id, state, fencing_token, " +
+                "SELECT plugin_key, state_key, transfer_id, player_uuid, source_server_id, target_server_id, state, fencing_token, " +
                         "requested_at, deadline_at, prepared_at, committed_at, error_code " +
-                        "FROM lmcore_player_state_transfer WHERE transfer_id = ?")) {
-            statement.setString(1, transferId);
+                        "FROM lmcore_player_state_transfer WHERE plugin_key = ? AND state_key = ? AND transfer_id = ?")) {
+            statement.setString(1, pluginKey);
+            statement.setString(2, stateKey);
+            statement.setString(3, transferId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (!resultSet.next()) {
                     return null;
@@ -82,6 +98,8 @@ final class PlayerStateTransferIntentStore {
     }
 
     static boolean updateState(Connection connection,
+                               String pluginKey,
+                               String stateKey,
                                String transferId,
                                String expectedState,
                                String newState,
@@ -91,13 +109,15 @@ final class PlayerStateTransferIntentStore {
         try (PreparedStatement statement = connection.prepareStatement(
                 "UPDATE lmcore_player_state_transfer " +
                         "SET state = ?, prepared_at = ?, committed_at = ?, error_code = ? " +
-                        "WHERE transfer_id = ? AND state = ?")) {
+                        "WHERE plugin_key = ? AND state_key = ? AND transfer_id = ? AND state = ?")) {
             statement.setString(1, newState);
             setNullableLong(statement, 2, preparedAt);
             setNullableLong(statement, 3, committedAt);
             statement.setString(4, errorCode);
-            statement.setString(5, transferId);
-            statement.setString(6, expectedState);
+            statement.setString(5, pluginKey);
+            statement.setString(6, stateKey);
+            statement.setString(7, transferId);
+            statement.setString(8, expectedState);
             return statement.executeUpdate() > 0;
         }
     }
@@ -116,33 +136,102 @@ final class PlayerStateTransferIntentStore {
         }
     }
 
-    static boolean markReady(Connection connection, String transferId, long preparedAt) throws SQLException {
+    static boolean markReady(Connection connection, String pluginKey, String stateKey, String transferId, long preparedAt) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "UPDATE lmcore_player_state_transfer SET state = ?, prepared_at = ?, error_code = NULL " +
-                        "WHERE transfer_id = ? AND (state = ? OR state = ?)")) {
+                        "WHERE plugin_key = ? AND state_key = ? AND transfer_id = ? AND (state = ? OR state = ?)")) {
             statement.setString(1, STATE_READY);
             statement.setLong(2, preparedAt);
-            statement.setString(3, transferId);
-            statement.setString(4, STATE_REQUESTED);
-            statement.setString(5, STATE_READY);
+            statement.setString(3, pluginKey);
+            statement.setString(4, stateKey);
+            statement.setString(5, transferId);
+            statement.setString(6, STATE_REQUESTED);
+            statement.setString(7, STATE_READY);
             return statement.executeUpdate() > 0;
         }
     }
 
-    static boolean markFailed(Connection connection, String transferId, String errorCode) throws SQLException {
+    static boolean markCommitted(Connection connection, String pluginKey, String stateKey, String transferId, long committedAt) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE lmcore_player_state_transfer SET state = ?, committed_at = ?, error_code = NULL " +
+                        "WHERE plugin_key = ? AND state_key = ? AND transfer_id = ? AND state = ?")) {
+            statement.setString(1, STATE_COMMITTED);
+            statement.setLong(2, committedAt);
+            statement.setString(3, pluginKey);
+            statement.setString(4, stateKey);
+            statement.setString(5, transferId);
+            statement.setString(6, STATE_READY);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    static boolean markExpired(Connection connection, String pluginKey, String stateKey, String transferId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "UPDATE lmcore_player_state_transfer SET state = ?, error_code = ? " +
-                        "WHERE transfer_id = ? AND state <> ?")) {
+                        "WHERE plugin_key = ? AND state_key = ? AND transfer_id = ? AND state <> ? AND state <> ? AND state <> ?")) {
+            statement.setString(1, STATE_EXPIRED);
+            statement.setString(2, ERROR_DEADLINE_EXPIRED);
+            statement.setString(3, pluginKey);
+            statement.setString(4, stateKey);
+            statement.setString(5, transferId);
+            statement.setString(6, STATE_COMMITTED);
+            statement.setString(7, STATE_FAILED);
+            statement.setString(8, STATE_EXPIRED);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    static boolean markFailed(Connection connection, String pluginKey, String stateKey, String transferId, String errorCode) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE lmcore_player_state_transfer SET state = ?, error_code = ? " +
+                        "WHERE plugin_key = ? AND state_key = ? AND transfer_id = ? AND state <> ?")) {
             statement.setString(1, STATE_FAILED);
             statement.setString(2, errorCode);
-            statement.setString(3, transferId);
-            statement.setString(4, STATE_COMMITTED);
+            statement.setString(3, pluginKey);
+            statement.setString(4, stateKey);
+            statement.setString(5, transferId);
+            statement.setString(6, STATE_COMMITTED);
             return statement.executeUpdate() > 0;
+        }
+    }
+
+    static Map<String, Integer> countByState(Connection connection) throws SQLException {
+        Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+        counts.put(STATE_REQUESTED, 0);
+        counts.put(STATE_READY, 0);
+        counts.put(STATE_COMMITTED, 0);
+        counts.put(STATE_FAILED, 0);
+        counts.put(STATE_EXPIRED, 0);
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT state, COUNT(*) AS count FROM lmcore_player_state_transfer GROUP BY state");
+             ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                counts.put(resultSet.getString("state"), resultSet.getInt("count"));
+            }
+        }
+        return counts;
+    }
+
+    static String latestErrorSummary(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT plugin_key, state_key, transfer_id, state, error_code FROM lmcore_player_state_transfer " +
+                        "WHERE error_code IS NOT NULL ORDER BY requested_at DESC LIMIT 1");
+             ResultSet resultSet = statement.executeQuery()) {
+            if (!resultSet.next()) {
+                return "none";
+            }
+            return resultSet.getString("plugin_key")
+                    + "/" + resultSet.getString("state_key")
+                    + "/" + resultSet.getString("transfer_id")
+                    + "/" + resultSet.getString("state")
+                    + "/" + resultSet.getString("error_code");
         }
     }
 
     private static PlayerStateTransferIntent read(ResultSet resultSet) throws SQLException {
         return new PlayerStateTransferIntent(
+                resultSet.getString("plugin_key"),
+                resultSet.getString("state_key"),
                 resultSet.getString("transfer_id"),
                 UUID.fromString(resultSet.getString("player_uuid")),
                 resultSet.getString("source_server_id"),
@@ -178,6 +267,107 @@ final class PlayerStateTransferIntentStore {
             if ("23505".equals(sqlState)
                     || current.getErrorCode() == 1062
                     || message.contains("duplicate")) {
+                return true;
+            }
+            current = current.getNextException();
+        }
+        return false;
+    }
+
+    private static void ensureColumn(Statement statement, String columnName, String definition) throws SQLException {
+        try {
+            statement.execute("ALTER TABLE lmcore_player_state_transfer ADD COLUMN " + columnName + " " + definition);
+        } catch (SQLException exception) {
+            if (!isDuplicateColumn(exception)) {
+                throw exception;
+            }
+        }
+    }
+
+    private static void ensureCompositePrimaryKey(Statement statement) throws SQLException {
+        if (hasCompositePrimaryKey(statement)) {
+            return;
+        }
+        try {
+            statement.execute("ALTER TABLE lmcore_player_state_transfer DROP PRIMARY KEY");
+        } catch (SQLException exception) {
+            if (!isMissingPrimaryKey(exception)) {
+                throw exception;
+            }
+        }
+        try {
+            statement.execute("ALTER TABLE lmcore_player_state_transfer ADD PRIMARY KEY (plugin_key, state_key, transfer_id)");
+        } catch (SQLException exception) {
+            if (!isDuplicatePrimaryKey(exception)) {
+                throw exception;
+            }
+        }
+    }
+
+    private static boolean hasCompositePrimaryKey(Statement statement) throws SQLException {
+        Set<String> columns = primaryKeyColumns(statement, "lmcore_player_state_transfer");
+        if (columns.isEmpty()) {
+            columns = primaryKeyColumns(statement, "LMCORE_PLAYER_STATE_TRANSFER");
+        }
+        return columns.size() == 3
+                && columns.contains("PLUGIN_KEY")
+                && columns.contains("STATE_KEY")
+                && columns.contains("TRANSFER_ID");
+    }
+
+    private static Set<String> primaryKeyColumns(Statement statement, String tableName) throws SQLException {
+        Set<String> columns = new HashSet<String>();
+        try (ResultSet resultSet = statement.getConnection().getMetaData().getPrimaryKeys(null, null, tableName)) {
+            while (resultSet.next()) {
+                String column = resultSet.getString("COLUMN_NAME");
+                if (column != null) {
+                    columns.add(column.toUpperCase());
+                }
+            }
+        }
+        return columns;
+    }
+
+    private static boolean isDuplicateColumn(SQLException exception) {
+        SQLException current = exception;
+        while (current != null) {
+            String sqlState = current.getSQLState();
+            String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
+            if ("42S21".equals(sqlState)
+                    || current.getErrorCode() == 1060
+                    || current.getErrorCode() == 42121
+                    || message.contains("duplicate column")
+                    || message.contains("column already exists")) {
+                return true;
+            }
+            current = current.getNextException();
+        }
+        return false;
+    }
+
+    private static boolean isMissingPrimaryKey(SQLException exception) {
+        SQLException current = exception;
+        while (current != null) {
+            String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
+            if (message.contains("can't drop")
+                    || message.contains("cannot drop")
+                    || message.contains("not found")
+                    || message.contains("does not exist")
+                    || message.contains("primary key not found")) {
+                return true;
+            }
+            current = current.getNextException();
+        }
+        return false;
+    }
+
+    private static boolean isDuplicatePrimaryKey(SQLException exception) {
+        SQLException current = exception;
+        while (current != null) {
+            String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
+            if (message.contains("multiple primary")
+                    || message.contains("more than one primary")
+                    || message.contains("already exists")) {
                 return true;
             }
             current = current.getNextException();

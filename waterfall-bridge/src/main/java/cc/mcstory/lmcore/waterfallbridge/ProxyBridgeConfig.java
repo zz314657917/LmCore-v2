@@ -186,7 +186,7 @@ public final class ProxyBridgeConfig {
         String separator = System.lineSeparator();
         String block = separator
                 + "player-state-transfer-barrier:" + separator
-                + "  # 启用后，玩家转服前先要求源服保存并释放 LmCore 玩家状态；失败会取消本次转服。" + separator
+                + "  # 启用后，玩家转服前先要求源服保存并 prepare LmCore 玩家状态；失败会取消本次转服。" + separator
                 + "  # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。" + separator
                 + "  enabled: true" + separator
                 + "  timeout-ms: 5000" + separator

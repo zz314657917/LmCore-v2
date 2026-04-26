@@ -3,6 +3,8 @@ package cc.mcstory.lmcore.internal.playerstate;
 import java.util.UUID;
 
 final class PlayerStateTransferIntent {
+    private final String pluginKey;
+    private final String stateKey;
     private final String transferId;
     private final UUID playerId;
     private final String sourceServerId;
@@ -15,7 +17,9 @@ final class PlayerStateTransferIntent {
     private final Long committedAt;
     private final String errorCode;
 
-    PlayerStateTransferIntent(String transferId,
+    PlayerStateTransferIntent(String pluginKey,
+                              String stateKey,
+                              String transferId,
                               UUID playerId,
                               String sourceServerId,
                               String targetServerId,
@@ -26,6 +30,8 @@ final class PlayerStateTransferIntent {
                               Long preparedAt,
                               Long committedAt,
                               String errorCode) {
+        this.pluginKey = pluginKey;
+        this.stateKey = stateKey;
         this.transferId = transferId;
         this.playerId = playerId;
         this.sourceServerId = sourceServerId;
@@ -37,6 +43,14 @@ final class PlayerStateTransferIntent {
         this.preparedAt = preparedAt;
         this.committedAt = committedAt;
         this.errorCode = errorCode;
+    }
+
+    String pluginKey() {
+        return pluginKey;
+    }
+
+    String stateKey() {
+        return stateKey;
     }
 
     String transferId() {

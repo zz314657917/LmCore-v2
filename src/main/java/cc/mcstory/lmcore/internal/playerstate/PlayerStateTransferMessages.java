@@ -15,6 +15,7 @@ final class PlayerStateTransferMessages {
     static final int MAGIC = 0x4C4D5053;
     static final byte VERSION = 2;
     static final String OP_PREPARE_TRANSFER = "prepare-transfer";
+    static final String OP_PREPARE_TRANSFER_INTENT = "prepare-transfer-intent";
     static final String OP_PREPARE_TRANSFER_RESULT = "prepare-transfer-result";
 
     private PlayerStateTransferMessages() {
@@ -35,9 +36,16 @@ final class PlayerStateTransferMessages {
             throw new IOException("unsupported transfer message version " + version);
         }
         String operation = input.readUTF();
-        if (!OP_PREPARE_TRANSFER.equals(operation)) {
-            throw new IOException("unsupported transfer message operation " + operation);
+        if (OP_PREPARE_TRANSFER_INTENT.equals(operation)) {
+            return readPrepareIntentRequest(input, normalizedSecret);
         }
+        if (OP_PREPARE_TRANSFER.equals(operation)) {
+            return readLegacyPrepareRequest(input, normalizedSecret);
+        }
+        throw new IOException("unsupported transfer message operation " + operation);
+    }
+
+    private static PrepareTransferRequest readLegacyPrepareRequest(DataInputStream input, String normalizedSecret) throws IOException {
         String requestId = input.readUTF();
         String playerUuid = input.readUTF();
         String playerName = input.readUTF();
@@ -45,6 +53,7 @@ final class PlayerStateTransferMessages {
         String targetServerId = input.readUTF();
         long requestedAt = input.readLong();
         int timeoutMillis = input.readInt();
+        long deadlineAt = requestedAt + Math.max(1, timeoutMillis);
         String authToken = input.readUTF();
         String expectedToken = prepareAuthToken(
                 normalizedSecret,
@@ -61,11 +70,56 @@ final class PlayerStateTransferMessages {
         }
         return new PrepareTransferRequest(
                 requestId,
+                requestId,
+                requestId,
                 playerUuid,
                 playerName,
                 sourceServerId,
                 targetServerId,
                 requestedAt,
+                deadlineAt,
+                timeoutMillis
+        );
+    }
+
+    private static PrepareTransferRequest readPrepareIntentRequest(DataInputStream input, String normalizedSecret) throws IOException {
+        String requestId = input.readUTF();
+        String transferId = input.readUTF();
+        String fencingToken = input.readUTF();
+        String playerUuid = input.readUTF();
+        String playerName = input.readUTF();
+        String sourceServerId = input.readUTF();
+        String targetServerId = input.readUTF();
+        long requestedAt = input.readLong();
+        long deadlineAt = input.readLong();
+        int timeoutMillis = input.readInt();
+        String authToken = input.readUTF();
+        String expectedToken = prepareIntentAuthToken(
+                normalizedSecret,
+                requestId,
+                transferId,
+                fencingToken,
+                playerUuid,
+                playerName,
+                sourceServerId,
+                targetServerId,
+                requestedAt,
+                deadlineAt,
+                timeoutMillis
+        );
+        if (!MessageDigest.isEqual(bytes(authToken), bytes(expectedToken))) {
+            throw new IOException("invalid transfer auth token");
+        }
+        return new PrepareTransferRequest(
+                requestId,
+                transferId,
+                fencingToken,
+                playerUuid,
+                playerName,
+                sourceServerId,
+                targetServerId,
+                requestedAt,
+                deadlineAt,
                 timeoutMillis
         );
     }
@@ -124,6 +178,38 @@ final class PlayerStateTransferMessages {
         }
     }
 
+    private static String prepareIntentAuthToken(String sharedSecret,
+                                                 String requestId,
+                                                 String transferId,
+                                                 String fencingToken,
+                                                 String playerUuid,
+                                                 String playerName,
+                                                 String sourceServerId,
+                                                 String targetServerId,
+                                                 long requestedAt,
+                                                 long deadlineAt,
+                                                 int timeoutMillis) throws IOException {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(bytes(sharedSecret), "HmacSHA256"));
+            update(mac, requestId);
+            update(mac, transferId);
+            update(mac, fencingToken);
+            update(mac, playerUuid);
+            update(mac, playerName);
+            update(mac, sourceServerId);
+            update(mac, targetServerId);
+            update(mac, String.valueOf(requestedAt));
+            update(mac, String.valueOf(deadlineAt));
+            update(mac, String.valueOf(timeoutMillis));
+            return hex(mac.doFinal());
+        } catch (Exception exception) {
+            IOException ioException = new IOException("failed to sign transfer intent request");
+            ioException.initCause(exception);
+            throw ioException;
+        }
+    }
+
     private static void update(Mac mac, String value) {
         mac.update(bytes(value));
         mac.update((byte) 0);
@@ -143,31 +229,48 @@ final class PlayerStateTransferMessages {
 
     static final class PrepareTransferRequest {
         private final String requestId;
+        private final String transferId;
+        private final String fencingToken;
         private final String playerUuid;
         private final String playerName;
         private final String sourceServerId;
         private final String targetServerId;
         private final long requestedAt;
+        private final long deadlineAt;
         private final int timeoutMillis;
 
         private PrepareTransferRequest(String requestId,
+                                       String transferId,
+                                       String fencingToken,
                                        String playerUuid,
                                        String playerName,
                                        String sourceServerId,
                                        String targetServerId,
                                        long requestedAt,
+                                       long deadlineAt,
                                        int timeoutMillis) {
             this.requestId = requestId;
+            this.transferId = transferId;
+            this.fencingToken = fencingToken;
             this.playerUuid = playerUuid;
             this.playerName = playerName;
             this.sourceServerId = sourceServerId;
             this.targetServerId = targetServerId;
             this.requestedAt = requestedAt;
+            this.deadlineAt = deadlineAt;
             this.timeoutMillis = timeoutMillis;
         }
 
         String requestId() {
             return requestId;
+        }
+
+        String transferId() {
+            return transferId;
+        }
+
+        String fencingToken() {
+            return fencingToken;
         }
 
         String playerUuid() {
@@ -188,6 +291,10 @@ final class PlayerStateTransferMessages {
 
         long requestedAt() {
             return requestedAt;
+        }
+
+        long deadlineAt() {
+            return deadlineAt;
         }
 
         int timeoutMillis() {
