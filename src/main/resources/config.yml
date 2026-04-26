@@ -153,6 +153,8 @@ player-state:
   worker-threads: 2
   # 玩家状态内部 SQL 的单语句超时，单位秒；0 表示交给 JDBC 驱动默认值。
   sql-query-timeout-seconds: 5
+  # 是否允许启动时自动创建/补齐玩家状态协调表；关闭后只校验 schema，缺列或主键不匹配会 fail-fast。
+  schema-auto-migrate: true
   # transfer intent 过期标记与状态统计刷新间隔，单位秒；0 表示关闭定时 reaper。
   transfer-reaper-interval-seconds: 30
   # 玩家 quit/kick 时异步 flush/release 的等待时间，单位毫秒。

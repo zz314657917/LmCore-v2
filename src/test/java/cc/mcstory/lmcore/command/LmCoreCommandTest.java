@@ -76,6 +76,26 @@ public final class LmCoreCommandTest {
         assertTrue(messages.lines.toString().contains("已标记 2 个过期 transfer intent"));
     }
 
+    @Test
+    public void playerStateSchemaCommandPrintsSchemaDiagnostics() {
+        CapturingMessages messages = new CapturingMessages();
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                Arrays.asList("lmcore_player_state_session: columns=ok, primary-key=PLUGIN_KEY,STATE_KEY,PLAYER_UUID"),
+                0
+        ));
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "playerstate",
+                "schema"
+        });
+
+        String output = messages.lines.toString();
+        assertTrue(output.contains("正在检查 player-state schema"));
+        assertTrue(output.contains("lmcore_player_state_session: columns=ok"));
+    }
+
     private LmCoreCommand command(MessageService messages, PlayerStateSyncService playerStates) {
         return new LmCoreCommand(
                 null,
@@ -224,11 +244,17 @@ public final class LmCoreCommandTest {
     private static final class TestPlayerStates implements PlayerStateSyncService {
         private final List<String> statusLines;
         private final List<String> transferLines;
+        private final List<String> schemaLines;
         private final int expired;
 
         private TestPlayerStates(List<String> statusLines, List<String> transferLines, int expired) {
+            this(statusLines, transferLines, Collections.<String>emptyList(), expired);
+        }
+
+        private TestPlayerStates(List<String> statusLines, List<String> transferLines, List<String> schemaLines, int expired) {
             this.statusLines = statusLines;
             this.transferLines = transferLines;
+            this.schemaLines = schemaLines;
             this.expired = expired;
         }
 
@@ -255,6 +281,11 @@ public final class LmCoreCommandTest {
         @Override
         public List<String> playerTransferLines(UUID playerId, int limit) {
             return transferLines;
+        }
+
+        @Override
+        public List<String> schemaLines() {
+            return schemaLines;
         }
 
         @Override

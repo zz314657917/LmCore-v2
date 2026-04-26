@@ -31,9 +31,13 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,6 +62,26 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private static final int EXECUTOR_QUEUE_CAPACITY = 1024;
     private static final int DEFAULT_SQL_QUERY_TIMEOUT_SECONDS = 5;
     private static final int DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS = 30;
+    private static final boolean DEFAULT_SCHEMA_AUTO_MIGRATE = true;
+    private static final String SESSION_TABLE = "lmcore_player_state_session";
+    private static final String REVISION_TABLE = "lmcore_player_state_revision";
+    private static final String TRANSFER_TABLE = "lmcore_player_state_transfer";
+    private static final String[] SESSION_COLUMNS = new String[]{
+            "plugin_key", "state_key", "player_uuid", "session_id", "owner_server_id",
+            "load_state", "acquired_at", "touched_at", "lease_epoch", "transfer_id"
+    };
+    private static final String[] REVISION_COLUMNS = new String[]{
+            "plugin_key", "state_key", "player_uuid", "revision", "updated_at",
+            "updated_by_server", "updated_by_session"
+    };
+    private static final String[] TRANSFER_COLUMNS = new String[]{
+            "plugin_key", "state_key", "transfer_id", "player_uuid", "source_server_id",
+            "target_server_id", "state", "fencing_token", "requested_at", "deadline_at",
+            "prepared_at", "committed_at", "error_code"
+    };
+    private static final String[] SESSION_PRIMARY_KEY = new String[]{"plugin_key", "state_key", "player_uuid"};
+    private static final String[] REVISION_PRIMARY_KEY = new String[]{"plugin_key", "state_key", "player_uuid"};
+    private static final String[] TRANSFER_PRIMARY_KEY = new String[]{"plugin_key", "state_key", "transfer_id"};
 
     private final Plugin corePlugin;
     private final Logger logger;
@@ -73,6 +97,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private volatile long defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
     private volatile int queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
     private volatile int transferReaperIntervalSeconds = DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS;
+    private volatile boolean schemaAutoMigrate = DEFAULT_SCHEMA_AUTO_MIGRATE;
     private volatile TransferDiagnostics transferDiagnostics = TransferDiagnostics.empty();
     private volatile RedisSubscription redisSubscription;
     private volatile RedisSubscription handoffSubscription;
@@ -184,6 +209,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             defaultHandoffWaitMillis = PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS;
             defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
             queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
+            schemaAutoMigrate = DEFAULT_SCHEMA_AUTO_MIGRATE;
             configureWorkerThreads(DEFAULT_WORKER_THREADS);
             transferReaperIntervalSeconds = DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS;
             configureTransferReaper();
@@ -201,6 +227,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 "player-state.sql-query-timeout-seconds",
                 DEFAULT_SQL_QUERY_TIMEOUT_SECONDS
         ));
+        schemaAutoMigrate = config.getBoolean("player-state.schema-auto-migrate", DEFAULT_SCHEMA_AUTO_MIGRATE);
         configureWorkerThreads(config.getInt("player-state.worker-threads", DEFAULT_WORKER_THREADS));
         transferReaperIntervalSeconds = Math.max(0, config.getInt(
                 "player-state.transfer-reaper-interval-seconds",
@@ -237,6 +264,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 + ", pending-tasks=" + executor.getQueue().size()
                 + ", queue-remaining=" + executor.getQueue().remainingCapacity()
                 + ", sql-timeout-seconds=" + queryTimeoutSeconds
+                + ", schema-auto-migrate=" + schemaAutoMigrate
                 + ", transfer-reaper-interval-seconds=" + transferReaperIntervalSeconds
                 + ", redis-handles=" + redisHandles;
     }
@@ -323,6 +351,26 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     @Override
     public int runTransferReaper() {
         return reapExpiredTransfers();
+    }
+
+    @Override
+    public List<String> schemaLines() {
+        List<String> lines = new ArrayList<String>();
+        DatabaseService database = databases.database();
+        if (database == null || !database.isAvailable()) {
+            lines.add("database=unavailable");
+            return lines;
+        }
+        lines.add("database=" + database.jdbcUrl() + ", driver=" + database.driverClassName()
+                + ", auto-migrate=" + schemaAutoMigrate);
+        try (Connection connection = database.getConnection()) {
+            SchemaReport report = inspectCoordinatorSchema(connection);
+            lines.addAll(report.lines);
+            lines.add(report.valid() ? "result=OK" : "result=INVALID " + report.problemSummary());
+        } catch (Exception exception) {
+            lines.add("schema diagnostics-error=" + safeMessage(exception));
+        }
+        return lines;
     }
 
     @Override
@@ -562,6 +610,145 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         for (String value : values) {
             if (builder.length() > 0) {
                 builder.append(", ");
+            }
+            builder.append(value);
+        }
+        return builder.toString();
+    }
+
+    private static SchemaReport inspectCoordinatorSchema(Connection connection) throws SQLException {
+        SchemaReport report = new SchemaReport();
+        inspectTable(connection, report, SESSION_TABLE, SESSION_COLUMNS, SESSION_PRIMARY_KEY);
+        inspectTable(connection, report, REVISION_TABLE, REVISION_COLUMNS, REVISION_PRIMARY_KEY);
+        inspectTable(connection, report, TRANSFER_TABLE, TRANSFER_COLUMNS, TRANSFER_PRIMARY_KEY);
+        return report;
+    }
+
+    private static void inspectTable(Connection connection,
+                                     SchemaReport report,
+                                     String tableName,
+                                     String[] requiredColumns,
+                                     String[] requiredPrimaryKey) throws SQLException {
+        Set<String> columns = tableColumns(connection, tableName);
+        if (columns.isEmpty()) {
+            report.addLine(tableName + ": missing");
+            report.addProblem(tableName + " missing");
+            return;
+        }
+
+        List<String> missingColumns = new ArrayList<String>();
+        for (String requiredColumn : requiredColumns) {
+            if (!columns.contains(requiredColumn.toUpperCase(Locale.ENGLISH))) {
+                missingColumns.add(requiredColumn);
+            }
+        }
+
+        List<String> primaryKey = primaryKeyColumns(connection, tableName);
+        boolean primaryKeyOk = primaryKeyMatches(primaryKey, requiredPrimaryKey);
+        StringBuilder line = new StringBuilder();
+        line.append(tableName)
+                .append(": columns=")
+                .append(missingColumns.isEmpty() ? "ok" : "missing " + joinValues(missingColumns))
+                .append(", primary-key=")
+                .append(primaryKey.isEmpty() ? "missing" : joinValues(primaryKey));
+        report.addLine(line.toString());
+
+        if (!missingColumns.isEmpty()) {
+            report.addProblem(tableName + " missing columns " + joinValues(missingColumns));
+        }
+        if (!primaryKeyOk) {
+            report.addProblem(tableName + " primary-key expected " + joinValues(requiredPrimaryKey)
+                    + " but was " + (primaryKey.isEmpty() ? "missing" : joinValues(primaryKey)));
+        }
+    }
+
+    private static Set<String> tableColumns(Connection connection, String tableName) throws SQLException {
+        Set<String> columns = new HashSet<String>();
+        for (String catalog : catalogCandidates(connection)) {
+            for (String candidate : tableNameCandidates(tableName)) {
+                columns.clear();
+                try (ResultSet resultSet = connection.getMetaData().getColumns(catalog, null, candidate, null)) {
+                    while (resultSet.next()) {
+                        String column = resultSet.getString("COLUMN_NAME");
+                        if (column != null) {
+                            columns.add(column.toUpperCase(Locale.ENGLISH));
+                        }
+                    }
+                }
+                if (!columns.isEmpty()) {
+                    return new HashSet<String>(columns);
+                }
+            }
+        }
+        return new HashSet<String>();
+    }
+
+    private static List<String> primaryKeyColumns(Connection connection, String tableName) throws SQLException {
+        for (String catalog : catalogCandidates(connection)) {
+            for (String candidate : tableNameCandidates(tableName)) {
+                TreeMap<Short, String> ordered = new TreeMap<Short, String>();
+                try (ResultSet resultSet = connection.getMetaData().getPrimaryKeys(catalog, null, candidate)) {
+                    while (resultSet.next()) {
+                        String column = resultSet.getString("COLUMN_NAME");
+                        if (column != null) {
+                            ordered.put(resultSet.getShort("KEY_SEQ"), column.toUpperCase(Locale.ENGLISH));
+                        }
+                    }
+                }
+                if (!ordered.isEmpty()) {
+                    return new ArrayList<String>(ordered.values());
+                }
+            }
+        }
+        return new ArrayList<String>();
+    }
+
+    private static List<String> catalogCandidates(Connection connection) throws SQLException {
+        List<String> catalogs = new ArrayList<String>();
+        String catalog = connection.getCatalog();
+        if (catalog != null && !catalog.trim().isEmpty()) {
+            catalogs.add(catalog);
+        }
+        catalogs.add(null);
+        return catalogs;
+    }
+
+    private static List<String> tableNameCandidates(String tableName) {
+        List<String> names = new ArrayList<String>();
+        names.add(tableName);
+        names.add(tableName.toUpperCase(Locale.ENGLISH));
+        names.add(tableName.toLowerCase(Locale.ENGLISH));
+        return names;
+    }
+
+    private static boolean primaryKeyMatches(List<String> actual, String[] expected) {
+        if (actual.size() != expected.length) {
+            return false;
+        }
+        for (int i = 0; i < expected.length; i++) {
+            if (!actual.get(i).equals(expected[i].toUpperCase(Locale.ENGLISH))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String joinValues(List<String> values) {
+        StringBuilder builder = new StringBuilder();
+        for (String value : values) {
+            if (builder.length() > 0) {
+                builder.append(',');
+            }
+            builder.append(value);
+        }
+        return builder.toString();
+    }
+
+    private static String joinValues(String[] values) {
+        StringBuilder builder = new StringBuilder();
+        for (String value : values) {
+            if (builder.length() > 0) {
+                builder.append(',');
             }
             builder.append(value);
         }
@@ -1669,35 +1856,44 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 if (coordinatorTablesReady && coordinatorKey.equals(coordinatorTablesReadyKey)) {
                     return;
                 }
-                try (Connection connection = openConnection(database);
-                     Statement statement = connection.createStatement()) {
-                    statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_session (" +
-                            "plugin_key VARCHAR(64) NOT NULL," +
-                            "state_key VARCHAR(64) NOT NULL," +
-                            "player_uuid VARCHAR(36) NOT NULL," +
-                            "session_id VARCHAR(36) NOT NULL," +
-                            "owner_server_id VARCHAR(64) NOT NULL," +
-                            "load_state VARCHAR(16) NOT NULL," +
-                            "acquired_at BIGINT NOT NULL," +
-                            "touched_at BIGINT NOT NULL," +
-                            "lease_epoch BIGINT NOT NULL DEFAULT 0," +
-                            "transfer_id VARCHAR(36)," +
-                            "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
-                    ensureSessionLeaseEpochColumn(statement);
-                    ensureSessionTransferIdColumn(statement);
-                    statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_revision (" +
-                            "plugin_key VARCHAR(64) NOT NULL," +
-                            "state_key VARCHAR(64) NOT NULL," +
-                            "player_uuid VARCHAR(36) NOT NULL," +
-                            "revision BIGINT NOT NULL," +
-                            "updated_at BIGINT NOT NULL," +
-                            "updated_by_server VARCHAR(64) NOT NULL," +
-                            "updated_by_session VARCHAR(36) NOT NULL," +
-                            "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
-                    PlayerStateTransferIntentStore.ensureTable(statement);
+                try (Connection connection = openConnection(database)) {
+                    if (schemaAutoMigrate) {
+                        try (Statement statement = connection.createStatement()) {
+                            statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_session (" +
+                                    "plugin_key VARCHAR(64) NOT NULL," +
+                                    "state_key VARCHAR(64) NOT NULL," +
+                                    "player_uuid VARCHAR(36) NOT NULL," +
+                                    "session_id VARCHAR(36) NOT NULL," +
+                                    "owner_server_id VARCHAR(64) NOT NULL," +
+                                    "load_state VARCHAR(16) NOT NULL," +
+                                    "acquired_at BIGINT NOT NULL," +
+                                    "touched_at BIGINT NOT NULL," +
+                                    "lease_epoch BIGINT NOT NULL DEFAULT 0," +
+                                    "transfer_id VARCHAR(36)," +
+                                    "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
+                            ensureSessionLeaseEpochColumn(statement);
+                            ensureSessionTransferIdColumn(statement);
+                            statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_revision (" +
+                                    "plugin_key VARCHAR(64) NOT NULL," +
+                                    "state_key VARCHAR(64) NOT NULL," +
+                                    "player_uuid VARCHAR(36) NOT NULL," +
+                                    "revision BIGINT NOT NULL," +
+                                    "updated_at BIGINT NOT NULL," +
+                                    "updated_by_server VARCHAR(64) NOT NULL," +
+                                    "updated_by_session VARCHAR(36) NOT NULL," +
+                                    "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
+                            PlayerStateTransferIntentStore.ensureTable(statement);
+                        }
+                    } else {
+                        SchemaReport report = inspectCoordinatorSchema(connection);
+                        if (!report.valid()) {
+                            throw new IllegalStateException("player-state schema invalid and player-state.schema-auto-migrate=false: "
+                                    + report.problemSummary());
+                        }
+                    }
                     coordinatorTablesReady = true;
                     coordinatorTablesReadyKey = coordinatorKey;
-                } catch (SQLException exception) {
+                } catch (Exception exception) {
                     throw new IllegalStateException("Failed to initialize player-state coordination tables for " + pluginKey + "/" + stateKey(), exception);
                 }
             }
@@ -2178,6 +2374,27 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
     private interface TaskSupplier<R> {
         R get() throws Exception;
+    }
+
+    private static final class SchemaReport {
+        private final List<String> lines = new ArrayList<String>();
+        private final List<String> problems = new ArrayList<String>();
+
+        private void addLine(String line) {
+            lines.add(line);
+        }
+
+        private void addProblem(String problem) {
+            problems.add(problem);
+        }
+
+        private boolean valid() {
+            return problems.isEmpty();
+        }
+
+        private String problemSummary() {
+            return joinValues(problems);
+        }
     }
 
     private static final class TransferDiagnostics {

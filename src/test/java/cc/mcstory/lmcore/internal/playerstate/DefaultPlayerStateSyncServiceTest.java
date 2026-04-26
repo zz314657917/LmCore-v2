@@ -1229,6 +1229,88 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void schemaAutoMigrateDisabledFailsFastOnOldCoordinatorTable() throws Exception {
+        String oldJdbcUrl = "jdbc:h2:mem:playerstate-no-migrate-" + System.nanoTime() + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        initializeSkillLevelTable(oldJdbcUrl);
+        try (Connection conn = DriverManager.getConnection(oldJdbcUrl);
+             Statement statement = conn.createStatement()) {
+            statement.execute("CREATE TABLE lmcore_player_state_session (" +
+                    "plugin_key VARCHAR(64) NOT NULL," +
+                    "state_key VARCHAR(64) NOT NULL," +
+                    "player_uuid VARCHAR(36) NOT NULL," +
+                    "session_id VARCHAR(36) NOT NULL," +
+                    "owner_server_id VARCHAR(64) NOT NULL," +
+                    "load_state VARCHAR(16) NOT NULL," +
+                    "acquired_at BIGINT NOT NULL," +
+                    "touched_at BIGINT NOT NULL," +
+                    "PRIMARY KEY (plugin_key, state_key, player_uuid))");
+        }
+        DatabaseRegistryService oldRegistry = new SingleServiceDatabaseRegistry(new TestDatabaseService(oldJdbcUrl, true));
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                oldRegistry,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("player-state.schema-auto-migrate", false);
+        service.reload(config);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> service.register(
+                        fakePlugin("LmSkillView"),
+                        new SkillLevelsStore(),
+                        new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+                )
+        );
+        assertTrue(rootMessage(exception).contains("schema-auto-migrate=false"));
+        assertTrue(rootMessage(exception).contains("lease_epoch"));
+        assertTrue("schema check must not add missing columns when auto-migrate is disabled",
+                !columnExists(oldJdbcUrl, "lmcore_player_state_session", "lease_epoch"));
+    }
+
+    @Test
+    public void schemaLinesReportCoordinatorSchemaWithoutMutating() throws Exception {
+        String oldJdbcUrl = "jdbc:h2:mem:playerstate-schema-lines-" + System.nanoTime() + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        initializeSkillLevelTable(oldJdbcUrl);
+        try (Connection conn = DriverManager.getConnection(oldJdbcUrl);
+             Statement statement = conn.createStatement()) {
+            statement.execute("CREATE TABLE lmcore_player_state_session (" +
+                    "plugin_key VARCHAR(64) NOT NULL," +
+                    "state_key VARCHAR(64) NOT NULL," +
+                    "player_uuid VARCHAR(36) NOT NULL," +
+                    "session_id VARCHAR(36) NOT NULL," +
+                    "owner_server_id VARCHAR(64) NOT NULL," +
+                    "load_state VARCHAR(16) NOT NULL," +
+                    "acquired_at BIGINT NOT NULL," +
+                    "touched_at BIGINT NOT NULL," +
+                    "PRIMARY KEY (plugin_key, state_key, player_uuid))");
+        }
+        DatabaseRegistryService oldRegistry = new SingleServiceDatabaseRegistry(new TestDatabaseService(oldJdbcUrl, true));
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                oldRegistry,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("player-state.schema-auto-migrate", false);
+        service.reload(config);
+
+        String lines = service.schemaLines().toString();
+
+        assertTrue(lines.contains("auto-migrate=false"));
+        assertTrue(lines.contains("lmcore_player_state_session"));
+        assertTrue(lines.contains("lease_epoch"));
+        assertTrue(lines.contains("lmcore_player_state_transfer: missing"));
+        assertTrue(lines.contains("result=INVALID"));
+        assertTrue(!columnExists(oldJdbcUrl, "lmcore_player_state_session", "lease_epoch"));
+    }
+
+    @Test
     public void coordinatorCreatesTransferIntentTable() throws Exception {
         DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
                 fakePlugin("LmCore"),
@@ -1518,6 +1600,17 @@ public class DefaultPlayerStateSyncServiceTest {
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next() ? resultSet.getString(1) : null;
             }
+        }
+    }
+
+    private boolean columnExists(String targetJdbcUrl, String tableName, String columnName) throws Exception {
+        try (Connection connection = DriverManager.getConnection(targetJdbcUrl);
+             ResultSet resultSet = connection.getMetaData().getColumns(
+                     null,
+                     null,
+                     tableName.toUpperCase(java.util.Locale.ENGLISH),
+                     columnName.toUpperCase(java.util.Locale.ENGLISH))) {
+            return resultSet.next();
         }
     }
 

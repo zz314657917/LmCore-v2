@@ -27,6 +27,10 @@ public interface PlayerStateSyncService {
         return Collections.singletonList("player-state transfer diagnostics unavailable");
     }
 
+    default List<String> schemaLines() {
+        return Collections.singletonList("player-state schema diagnostics unavailable");
+    }
+
     default int runTransferReaper() {
         return 0;
     }

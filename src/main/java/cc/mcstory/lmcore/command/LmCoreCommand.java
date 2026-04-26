@@ -356,6 +356,23 @@ public final class LmCoreCommand implements TabExecutor {
             });
             return;
         }
+        if ("schema".equals(action)) {
+            messages.sendPrefixed(sender, "&7正在检查 player-state schema...");
+            scheduler.runAsync(plugin, new Runnable() {
+                @Override
+                public void run() {
+                    final List<String> lines;
+                    try {
+                        lines = playerStates.schemaLines();
+                    } catch (Exception exception) {
+                        sendPlayerStateAsyncError(sender, exception);
+                        return;
+                    }
+                    sendPlayerStateAsyncLines(sender, "&b玩家状态 schema", lines);
+                }
+            });
+            return;
+        }
         sendPlayerStateHelp(sender);
     }
 
@@ -364,6 +381,7 @@ public final class LmCoreCommand implements TabExecutor {
         messages.send(sender, "&7/lmcore playerstate status <玩家|UUID> &f- 查看本地与数据库 session");
         messages.send(sender, "&7/lmcore playerstate transfers <玩家|UUID> [数量] &f- 查看最近 transfer intent");
         messages.send(sender, "&7/lmcore playerstate reaper run &f- 手动标记过期 transfer intent");
+        messages.send(sender, "&7/lmcore playerstate schema &f- 只读检查玩家状态协调表 schema");
     }
 
     private void sendPlayerStateAsyncLines(final CommandSender sender, final String title, final List<String> lines) {

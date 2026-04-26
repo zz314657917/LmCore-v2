@@ -63,10 +63,12 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：真实库升级时先知道会改什么，避免在生产启动时才撞 DDL 问题。
 
+状态：已接入基础护栏，2026-04-26。新增 `player-state.schema-auto-migrate: true` 默认配置，保持现有自动建表/补列/迁移主键行为；关闭后 `ensureCoordinatorTables` 只读校验三张协调表，缺表、缺列或主键不匹配会 fail-fast，不执行 DDL。新增 `/lmcore playerstate schema` 只读诊断，输出 `lmcore_player_state_session`、`lmcore_player_state_revision`、`lmcore_player_state_transfer` 的列和主键校验结果。
+
 建议实现：
 
-- 增加只读 schema inspect 工具或命令，输出 `lmcore_player_state_session`、`lmcore_player_state_revision`、`lmcore_player_state_transfer` 的列和主键是否符合 V2。
-- 增加 `player-state.schema-auto-migrate: true` 配置；默认保持兼容自动迁移，但允许生产服先只读检查。
+- 增加只读 schema inspect 工具或命令，输出 `lmcore_player_state_session`、`lmcore_player_state_revision`、`lmcore_player_state_transfer` 的列和主键是否符合 V2。已接入 `/lmcore playerstate schema`。
+- 增加 `player-state.schema-auto-migrate: true` 配置；默认保持兼容自动迁移，但允许生产服先只读检查。已接入。
 - 对 MySQL 旧表迁移补正式集成测试脚本，复用本机 `F:/services/MariaDB/client-root.ini` 时只创建独立测试库并自动清理。
 - 文档明确升级前备份和回滚边界：回滚到 V1 前必须确认没有未完成 `TRANSFER_READY` / `REQUESTED` intent。
 
@@ -74,7 +76,7 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 - H2 单测继续覆盖默认自动迁移。
 - MySQL 集成脚本能验证旧 `PRIMARY KEY (transfer_id)` 到复合主键迁移。
-- auto-migrate 关闭时，缺列或主键不匹配应 fail-fast 并给出清晰错误。
+- auto-migrate 关闭时，缺列或主键不匹配应 fail-fast 并给出清晰错误。已由 H2 单测覆盖旧 session 表缺 `lease_epoch` 的路径。
 
 # Phase 10: 下游插件接入合同
 
