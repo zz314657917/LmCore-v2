@@ -4,6 +4,7 @@ import cc.mcstory.lmcore.api.AiService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
+import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
 import cc.mcstory.lmcore.api.MessageService;
@@ -18,6 +19,7 @@ import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.internal.CoreLifecycle;
+import cc.mcstory.lmcore.internal.playerstate.PlayerStateTransferBarrierStatus;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
@@ -96,7 +98,50 @@ public final class LmCoreCommandTest {
         assertTrue(output.contains("lmcore_player_state_session: columns=ok"));
     }
 
+    @Test
+    public void statusCommandPrintsTransferBarrierRisk() {
+        CapturingMessages messages = new CapturingMessages();
+        LmCoreCommand command = command(
+                messages,
+                new TestPlayerStates(
+                        Collections.<String>emptyList(),
+                        Collections.<String>emptyList(),
+                        0
+                ),
+                new TestBarrierStatus(Arrays.asList(
+                        "详细状态: disabled, shared secret is empty",
+                        "风险提示: PROXY_BARRIER_SECRET_EMPTY"
+                ))
+        );
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{"status"});
+
+        String output = messages.lines.toString();
+        assertTrue(output.contains("玩家状态转服屏障"));
+        assertTrue(output.contains("PROXY_BARRIER_SECRET_EMPTY"));
+    }
+
+    @Test
+    public void playerStateTabCompleteIncludesSchemaCommand() {
+        LmCoreCommand command = command(new CapturingMessages(), new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ));
+
+        List<String> completions = command.onTabComplete(sender(true), null, "lmcore", new String[]{"playerstate", "s"});
+
+        assertTrue(completions.contains("schema"));
+        assertTrue(completions.contains("status"));
+    }
+
     private LmCoreCommand command(MessageService messages, PlayerStateSyncService playerStates) {
+        return command(messages, playerStates, null);
+    }
+
+    private LmCoreCommand command(MessageService messages,
+                                  PlayerStateSyncService playerStates,
+                                  PlayerStateTransferBarrierStatus barrierStatus) {
         return new LmCoreCommand(
                 null,
                 stub(CoreLifecycle.class),
@@ -104,6 +149,7 @@ public final class LmCoreCommandTest {
                 stub(PlayerDirectoryService.class),
                 stub(DatabaseRegistryService.class),
                 playerStates,
+                barrierStatus,
                 stub(RedisEventService.class),
                 stub(AiService.class),
                 stub(ChatService.class),
@@ -164,6 +210,9 @@ public final class LmCoreCommandTest {
                         }
                         if (List.class.isAssignableFrom(returnType)) {
                             return Collections.emptyList();
+                        }
+                        if (returnType == DatabaseService.class) {
+                            return stub(DatabaseService.class);
                         }
                         return null;
                     }
@@ -296,6 +345,24 @@ public final class LmCoreCommandTest {
         @Override
         public boolean releaseAll(UUID playerId, boolean flushFirst, long timeoutMillis) {
             return false;
+        }
+    }
+
+    private static final class TestBarrierStatus implements PlayerStateTransferBarrierStatus {
+        private final List<String> lines;
+
+        private TestBarrierStatus(List<String> lines) {
+            this.lines = lines;
+        }
+
+        @Override
+        public String statusMessage() {
+            return lines.isEmpty() ? "" : lines.get(0);
+        }
+
+        @Override
+        public List<String> statusLines() {
+            return lines;
         }
     }
 }

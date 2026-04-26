@@ -22,6 +22,7 @@ import cc.mcstory.lmcore.internal.DatabaseStatusFormatter;
 import cc.mcstory.lmcore.internal.LmCoreStatusFormatter;
 import cc.mcstory.lmcore.internal.logs.DefaultLogCleanupService;
 import cc.mcstory.lmcore.internal.logs.LogCleanupRunResult;
+import cc.mcstory.lmcore.internal.playerstate.PlayerStateTransferBarrierStatus;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -45,6 +46,7 @@ public final class LmCoreCommand implements TabExecutor {
     private final PlayerDirectoryService playerDirectory;
     private final DatabaseRegistryService databases;
     private final PlayerStateSyncService playerStates;
+    private final PlayerStateTransferBarrierStatus playerStateTransferBarrier;
     private final RedisEventService redis;
     private final AiService ai;
     private final ChatService chat;
@@ -63,6 +65,7 @@ public final class LmCoreCommand implements TabExecutor {
                          PlayerDirectoryService playerDirectory,
                          DatabaseRegistryService databases,
                          PlayerStateSyncService playerStates,
+                         PlayerStateTransferBarrierStatus playerStateTransferBarrier,
                          RedisEventService redis,
                          AiService ai,
                          ChatService chat,
@@ -80,6 +83,7 @@ public final class LmCoreCommand implements TabExecutor {
         this.playerDirectory = playerDirectory;
         this.databases = databases;
         this.playerStates = playerStates;
+        this.playerStateTransferBarrier = playerStateTransferBarrier;
         this.redis = redis;
         this.ai = ai;
         this.chat = chat;
@@ -153,7 +157,7 @@ public final class LmCoreCommand implements TabExecutor {
             return filter(Arrays.asList("status", "deps", "reload", "cleanlogs", "playerstate", "testdb", "testai", "help"), args[0]);
         }
         if (args.length == 2 && "playerstate".equalsIgnoreCase(args[0])) {
-            return filter(Arrays.asList("status", "transfers", "reaper"), args[1]);
+            return filter(Arrays.asList("status", "transfers", "reaper", "schema"), args[1]);
         }
         if (args.length == 3 && "playerstate".equalsIgnoreCase(args[0]) && "reaper".equalsIgnoreCase(args[1])) {
             return filter(Collections.singletonList("run"), args[2]);
@@ -209,6 +213,10 @@ public final class LmCoreCommand implements TabExecutor {
                 "多服玩家状态会话、revision 与 flush 框架",
                 playerStates.statusLines()));
         sections.add(LmCoreStatusFormatter.section(
+                "玩家状态转服屏障",
+                "Waterfall 转服前的 source prepare 与代理确认屏障",
+                playerStateTransferBarrierLines()));
+        sections.add(LmCoreStatusFormatter.section(
                 "数据库",
                 "默认库和按插件拆分的连接状态",
                 DatabaseStatusFormatter.lines(databases)));
@@ -239,10 +247,24 @@ public final class LmCoreCommand implements TabExecutor {
         sections.add(LmCoreStatusFormatter.section(
                 "日志清理",
                 "服务端 logs 目录过期日志自动清理",
-                logCleanup.statusLines()));
+                logCleanupLines()));
         for (String line : LmCoreStatusFormatter.lines(sections)) {
             messages.send(sender, line);
         }
+    }
+
+    private List<String> playerStateTransferBarrierLines() {
+        if (playerStateTransferBarrier == null) {
+            return Collections.singletonList("详细状态: unavailable");
+        }
+        return playerStateTransferBarrier.statusLines();
+    }
+
+    private List<String> logCleanupLines() {
+        if (logCleanup == null) {
+            return Collections.singletonList("详细状态: unavailable");
+        }
+        return logCleanup.statusLines();
     }
 
     private void runCleanLogs(final CommandSender sender) {

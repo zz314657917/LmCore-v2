@@ -90,6 +90,7 @@ public final class LmCorePlugin extends JavaPlugin {
                     service.playerDirectory(),
                     service.databases(),
                     service.playerStates(),
+                    service.playerStateTransferBarrier(),
                     service.redis(),
                     service.ai(),
                     service.chat(),

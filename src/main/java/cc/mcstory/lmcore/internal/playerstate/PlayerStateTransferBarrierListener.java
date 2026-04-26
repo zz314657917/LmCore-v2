@@ -8,16 +8,19 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.logging.Logger;
 
-public final class PlayerStateTransferBarrierListener implements PluginMessageListener {
+public final class PlayerStateTransferBarrierListener implements PluginMessageListener, PlayerStateTransferBarrierStatus {
     private final JavaPlugin plugin;
     private final PlayerStateSyncService playerStates;
     private final ServerIdentityService serverIdentity;
     private final Logger logger;
 
     private volatile boolean enabled;
+    private volatile boolean configuredEnabled;
     private volatile String channel = PlayerStateTransferMessages.DEFAULT_CHANNEL;
     private volatile String sharedSecret = "";
     private volatile int timeoutMillis = 5000;
@@ -34,7 +37,8 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
 
     public synchronized void reload(FileConfiguration config) {
         unregisterChannels();
-        enabled = config != null && config.getBoolean("player-state.proxy-transfer-barrier.enabled", true);
+        configuredEnabled = config != null && config.getBoolean("player-state.proxy-transfer-barrier.enabled", true);
+        enabled = configuredEnabled;
         channel = defaultIfBlank(
                 config == null ? null : config.getString("player-state.proxy-transfer-barrier.channel"),
                 PlayerStateTransferMessages.DEFAULT_CHANNEL
@@ -45,8 +49,8 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
                 5000
         );
 
-        if (!enabled) {
-            lastStatus = "disabled";
+        if (!configuredEnabled) {
+            lastStatus = "disabled by config";
             return;
         }
         if (sharedSecret.isEmpty()) {
@@ -58,7 +62,7 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
         try {
             Bukkit.getMessenger().registerIncomingPluginChannel(plugin, channel, this);
             Bukkit.getMessenger().registerOutgoingPluginChannel(plugin, channel);
-            lastStatus = "enabled, channel=" + channel + ", timeout-ms=" + timeoutMillis;
+            lastStatus = "enabled, channel=" + channel + ", timeout-ms=" + timeoutMillis + ", shared-secret=configured";
         } catch (RuntimeException exception) {
             enabled = false;
             lastStatus = "disabled, channel registration failed: " + safeMessage(exception);
@@ -72,8 +76,17 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
         lastStatus = "stopped";
     }
 
+    @Override
     public String statusMessage() {
         return lastStatus;
+    }
+
+    @Override
+    public List<String> statusLines() {
+        List<String> lines = new ArrayList<String>();
+        lines.add("详细状态: " + statusMessage());
+        lines.add("风险提示: " + riskSummary());
+        return lines;
     }
 
     @Override
@@ -188,6 +201,19 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
         String expected = trimToEmpty(serverIdentity == null ? null : serverIdentity.serverId());
         String actual = trimToEmpty(sourceServerId);
         return !expected.isEmpty() && expected.equalsIgnoreCase(actual);
+    }
+
+    private String riskSummary() {
+        if (!configuredEnabled) {
+            return "PROXY_BARRIER_DISABLED";
+        }
+        if (sharedSecret.isEmpty()) {
+            return "PROXY_BARRIER_SECRET_EMPTY";
+        }
+        if (!enabled) {
+            return "PROXY_BARRIER_NOT_ACTIVE";
+        }
+        return "none";
     }
 
     private String trimToEmpty(String value) {

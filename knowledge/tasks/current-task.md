@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase8-smoke-scenarios-in-progress
+status: phase10-integration-contract-next
 last_verified: 2026-04-26
 ---
 
@@ -27,7 +27,7 @@ last_verified: 2026-04-26
 
 # 当前状态
 
-Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 8 已扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出，当前已覆盖 `success`、`source-timeout`、`target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 9 已接入基础 schema 护栏：`player-state.schema-auto-migrate` 默认开启，关闭后只读校验并 fail-fast，`/lmcore playerstate schema` 可输出三张协调表的列和主键状态；`scripts/Test-PlayerStateMySqlSchema.ps1` 可真实验证 MySQL 旧 transfer 表主键迁移并自动清理临时库。Phase 1 实施计划保留在：
+Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 7 的 `/lmcore status` 已补“玩家状态转服屏障”章节，能显示 barrier 详细状态和 shared-secret / disabled / inactive 风险。Phase 8 已扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出，当前已覆盖 `success`、`source-timeout`、`target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 9 已接入基础 schema 护栏：`player-state.schema-auto-migrate` 默认开启，关闭后只读校验并 fail-fast，`/lmcore playerstate schema` 可输出三张协调表的列和主键状态；`scripts/Test-PlayerStateMySqlSchema.ps1` 可真实验证 MySQL 旧 transfer 表主键迁移并自动清理临时库。Phase 1 实施计划保留在：
 
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
@@ -95,6 +95,7 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#schemaAutoMigrateDisabledFailsFastOnOldCoordinatorTable+schemaLinesReportCoordinatorSchemaWithoutMutating" test`：通过，覆盖关闭自动迁移后的旧 session 表 fail-fast 和只读 schema 输出不补列。
 - `mvn "-Dtest=LmCoreCommandTest#playerStateSchemaCommandPrintsSchemaDiagnostics" test`：通过，覆盖 `/lmcore playerstate schema` 命令路由。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateMySqlSchema.ps1" -Json`：通过，临时库自动删除；输出 `migratedPrimaryKey=true`、`duplicateTransferIdAcrossStates=true`、`primaryKey=PLUGIN_KEY,STATE_KEY,TRANSFER_ID`、`rowsWithSameTransferId=2`。
+- `mvn "-Dtest=LmCoreCommandTest" test`：通过，新增覆盖 `/lmcore status` 输出玩家状态转服屏障风险，以及 `playerstate schema` tab completion。
 
 # 下一步
 
@@ -106,4 +107,4 @@ Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-下一步可把 proxy barrier shared-secret 状态合入 `/lmcore status` 总览，或进入 Phase 10 写下游插件接入合同。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步建议进入 Phase 10，写下游插件接入合同并在 README 指向该文档。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

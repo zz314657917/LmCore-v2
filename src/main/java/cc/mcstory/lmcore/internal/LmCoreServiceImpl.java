@@ -142,6 +142,10 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         return playerStates;
     }
 
+    public PlayerStateTransferBarrierListener playerStateTransferBarrier() {
+        return playerStateTransferBarrier;
+    }
+
     public long playerStateDisconnectReleaseTimeoutMillis() {
         return playerStateDisconnectReleaseTimeoutMillis;
     }

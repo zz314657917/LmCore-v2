@@ -21,14 +21,14 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：线上出问题时不用直接手改数据库，也不用靠猜日志。
 
-状态：核心诊断入口已实现，2026-04-26。已接入 `/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`；`/lmcore status` 的玩家状态区已输出 `SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS` 风险提示。proxy barrier shared-secret 状态仍在 reload/deps 诊断中，后续可再合入 status 总览。
+状态：核心诊断入口已实现，2026-04-26。已接入 `/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`；`/lmcore status` 的玩家状态区已输出 `SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS` 风险提示，并新增“玩家状态转服屏障”章节输出 barrier 详细状态和 `PROXY_BARRIER_DISABLED`、`PROXY_BARRIER_SECRET_EMPTY`、`PROXY_BARRIER_NOT_ACTIVE` 风险。
 
 建议实现：
 
 - `/lmcore playerstate status <player>`：按 player 输出每个 handle 的 `plugin_key`、`state_key`、session owner、`load_state`、`lease_epoch`、`transfer_id`、最近 touched 时间，以及本地 entry 状态。
 - `/lmcore playerstate transfers <player>`：列出该玩家最近 N 条 transfer intent，包含 source、target、state、deadline、error_code。
 - `/lmcore playerstate reaper run`：管理员手动触发一次过期 intent 标记，只允许把超过 deadline 的 open intent 标为 `EXPIRED`。
-- `/lmcore status` 增加风险提示：open intent 最老年龄、worker queue 是否接近满、SQL timeout 是否关闭、proxy barrier 是否因 shared secret 为空被禁用。
+- `/lmcore status` 增加风险提示：open intent 最老年龄、worker queue 是否接近满、SQL timeout 是否关闭、proxy barrier 是否因 shared secret 为空被禁用。已接入。
 
 验收：
 
