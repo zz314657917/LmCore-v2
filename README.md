@@ -205,6 +205,18 @@ player-state-transfer-barrier:
 
 默认 plugin message channel 使用 `LmCorePS`，是为了兼容 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
 
+### 转服 smoke 脚本
+
+`scripts/Invoke-WaterfallBridgeSmoke.ps1` 用于本地 Waterfall/BC 转服验证，支持 `-Scenario success` 和 `-Scenario source-timeout`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -Scenario success -PlayerName Bot -TargetServer cell-03
+powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03
+powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -Scenario success -PlayerName Bot -TargetServer cell-03
+```
+
+`source-timeout` 只在 test-cell 部署阶段临时把源服 player-state channel 改为 `LmCoreNoAck`，让代理等待源服 ack 超时；脚本结束会按部署快照恢复临时文件，不会向生产配置开放故障注入开关。`-Json` 会输出 `ok/scenario/source/target/expectedOutcome/observedState/cleanup` 等字段，便于 bot 或 CI 读取。
+
 ### 限制
 
 - 如果多个后端服共用同一端口，且主机名/IP 也无法区分，桥接会返回 `AMBIGUOUS`

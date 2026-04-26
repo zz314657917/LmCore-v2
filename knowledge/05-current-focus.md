@@ -52,3 +52,7 @@ last_verified: 2026-04-26
 - `scripts/Invoke-WaterfallBridgeSmoke.ps1 -UseTestCellBc` 会临时部署 `LmCore.jar` 到后端 test-cell、部署 Waterfall bridge 到 BC，并调用 BlackBoxPro 的 `Run-TestCellBcSmoke.ps1 -CrossServerCommandTemplate "lmcorebridge send {target}"` 做真实 bot 跨服链路。
 - 该 BC smoke 已在 2026-04-25 用 `cell-02 -> cell-03` 跑通：bot 执行 `lmcorebridge send cell-03` 后目标后端 relay 成功，脚本完成 stop / restore / release / 临时 jar 清理。
 - 收尾验证不能停在 `compile`，至少要确认 `mvn test`、`mvn package` 和本地插件目录产物。
+
+# 2026-04-26 Phase 8 补充
+- `scripts/Invoke-WaterfallBridgeSmoke.ps1` 已支持 `-Scenario success|source-timeout` 与 `-Json` 结构化输出；`source-timeout` 使用 test-cell 临时 channel mismatch 模拟源服不回 ack，不把故障注入暴露为生产配置。
+- `scripts/Test-WaterfallBridgeSmoke.ps1` 是轻量脚本契约测试，当前只验证 `success` 和 `source-timeout` 的 dry-run JSON 输出。

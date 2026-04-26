@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase7-diagnostics-implemented
+status: phase8-smoke-scenarios-in-progress
 last_verified: 2026-04-26
 ---
 
@@ -27,7 +27,7 @@ last_verified: 2026-04-26
 
 # 当前状态
 
-Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 1 实施计划保留在：
+Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 8 已开始扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出。Phase 1 实施计划保留在：
 
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
@@ -83,15 +83,20 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `mvn test`：通过，65 tests。
 - `git diff --check`：通过，无空白错误，仅 Windows CRLF 提示。
 - `mvn package`：通过，65 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：先因主脚本缺少 `-Json` 红测失败，补脚本后通过，覆盖 `success` / `source-timeout` dry-run JSON 契约。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -Scenario success -PlayerName Bot -TargetServer cell-03`：通过，输出现有人工跨服命令清单。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 `expectedOutcome=transfer-cancelled` 与 `observedState=dry-run`。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 test-cell dry-run、临时 channel mismatch 故障注入说明与 `deploymentRestored=true`。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：已尝试真实故障场景，但 test-cell prepare 被占用阻塞（`cell-02` 已被其他 owner 租用），脚本收紧后正确返回 `ok=false`，未误报为 barrier timeout 命中。
 
 # 下一步
 
 已提交基线：`68d5691 实现玩家状态 V2 transfer intent 接管链路`。
 
-Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。命令层通过异步 scheduler 查询数据库，避免主线程直接等待；手动 reaper 复用现有过期标记逻辑，只把超过 deadline 的 open intent 标为 `EXPIRED`，不删除 session。`/lmcore status` 的玩家状态区已增加风险提示：`SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS`。
+Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。Phase 8 已开始：`Invoke-WaterfallBridgeSmoke.ps1` 支持 `-Scenario success|source-timeout` 与 `-Json` 输出；`source-timeout` 用 test-cell 临时 channel mismatch 模拟源服无 ack，避免在生产配置中加入危险故障注入。
 
 后续硬化计划见：
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-Phase 7 剩余项：proxy barrier shared-secret 状态目前在 reload/deps 诊断中，后续可再合入 `/lmcore status` 总览。之后再扩展故障注入脚本和下游接入合同。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步优先补跑真实 `-UseTestCellBc -Scenario source-timeout`，确认代理取消转服后 test-cell 能完成清理；再扩展 `target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 7 剩余项：proxy barrier shared-secret 状态目前在 reload/deps 诊断中，后续可再合入 `/lmcore status` 总览。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

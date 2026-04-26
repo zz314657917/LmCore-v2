@@ -8,6 +8,9 @@ param(
     [switch]$UseTestCellBc,
     [switch]$DryRun,
     [switch]$KeepDeployment,
+    [switch]$Json,
+    [ValidateSet("success", "source-timeout")]
+    [string]$Scenario = "success",
     [string]$BlackBoxProRoot = "F:/mcplugins/BlackBoxPro-dev-2.0",
     [string]$BcConfigPath = "",
     [string]$CellConfigPath = "",
@@ -29,6 +32,49 @@ $BridgePom = Join-Path $RepoRoot "waterfall-bridge/pom.xml"
 $CoreJar = Join-Path $RepoRoot "target/lm-core-1.1.0-SNAPSHOT.jar"
 $BridgeJar = Join-Path $RepoRoot "waterfall-bridge/target/lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar"
 $DeploymentSnapshots = New-Object System.Collections.Generic.List[object]
+$ScenarioBackendNoAckChannel = "LmCoreNoAck"
+$ScenarioProxyChannel = "LmCorePS"
+$ScenarioProxyTimeoutMs = if ($Scenario -eq "source-timeout") { 1000 } else { 5000 }
+$SmokeResult = [ordered]@{
+    ok = $false
+    scenario = $Scenario
+    source = $DefaultBackendId
+    target = if ([string]::IsNullOrWhiteSpace($TargetServer)) { $TargetBackendId } else { $TargetServer }
+    expectedOutcome = if ($Scenario -eq "source-timeout") { "transfer-cancelled" } else { "transfer-succeeded" }
+    observedState = $null
+    cleanup = [ordered]@{
+        deploymentRestored = $null
+    }
+    details = [ordered]@{
+        useTestCellBc = [bool]$UseTestCellBc
+        dryRun = [bool]$DryRun
+        playerName = $PlayerName
+        defaultBackendId = $DefaultBackendId
+        targetBackendId = $TargetBackendId
+        botCellId = $BotCellId
+    }
+    errors = @()
+}
+
+function Write-SmokeHost {
+    param([string]$Message = "")
+
+    if (-not $Json) {
+        Write-Host $Message
+    }
+}
+
+function Add-SmokeError {
+    param([string]$Message)
+
+    $SmokeResult.errors = @($SmokeResult.errors) + @($Message)
+}
+
+function Complete-SmokeResult {
+    if ($Json) {
+        $SmokeResult | ConvertTo-Json -Depth 16
+    }
+}
 
 function Invoke-MavenGoal {
     param(
@@ -36,7 +82,7 @@ function Invoke-MavenGoal {
         [string]$Goal
     )
 
-    Write-Host "[LmCore] Running Maven goal: $Goal ($PomPath)"
+    Write-SmokeHost "[LmCore] Running Maven goal: $Goal ($PomPath)"
     & $Maven -f $PomPath $Goal
     if ($LASTEXITCODE -ne 0) {
         throw "Maven goal failed: $Goal ($PomPath)"
@@ -144,8 +190,15 @@ function Set-BackendLmCoreConfig {
     }
     $serverIdRegex = [regex]::new('(?m)^(  id:\s*).+$')
     $sharedSecretRegex = [regex]::new('(?m)^(    shared-secret:\s*).+$')
+    $barrierChannelRegex = [regex]::new('(?m)^(    channel:\s*).+$')
     $content = $serverIdRegex.Replace($content, ('$1' + $ServerId), 1)
     $content = $sharedSecretRegex.Replace($content, ('$1"' + $SharedSecret + '"'), 1)
+    $barrierChannel = if ($Scenario -eq "source-timeout" -and $ServerId -eq $DefaultBackendId) {
+        $ScenarioBackendNoAckChannel
+    } else {
+        $ScenarioProxyChannel
+    }
+    $content = $barrierChannelRegex.Replace($content, ('$1"' + $barrierChannel + '"'), 1)
     $dir = Split-Path -Parent $ConfigPath
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -159,7 +212,11 @@ function Set-BridgeConfig {
     $templatePath = Join-Path $RepoRoot "waterfall-bridge/src/main/resources/config.yml"
     $content = [System.IO.File]::ReadAllText($templatePath, [System.Text.UTF8Encoding]::new($false))
     $sharedSecretRegex = [regex]::new('(?m)^(  shared-secret:\s*).+$')
+    $barrierTimeoutRegex = [regex]::new('(?m)^(  timeout-ms:\s*).+$')
+    $barrierChannelRegex = [regex]::new('(?m)^(  channel:\s*).+$')
     $content = $sharedSecretRegex.Replace($content, ('$1"' + $SharedSecret + '"'), 1)
+    $content = $barrierTimeoutRegex.Replace($content, ('$1' + $ScenarioProxyTimeoutMs), 1)
+    $content = $barrierChannelRegex.Replace($content, ('$1"' + $ScenarioProxyChannel + '"'), 1)
     $dir = Split-Path -Parent $ConfigPath
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -202,7 +259,7 @@ function Deploy-LmCoreToTestCells {
             Copy-Item -LiteralPath $CoreJar -Destination $lmCoreJarTarget -Force
             Set-BackendLmCoreConfig -ConfigPath $lmCoreConfigTarget -ServerId $cellId
         }
-        Write-Host "[LmCore] Prepared backend $cellId -> $lmCoreJarTarget"
+        Write-SmokeHost "[LmCore] Prepared backend $cellId -> $lmCoreJarTarget"
     }
 
     $bcPluginDir = Join-Path $bcServerDir "plugins"
@@ -217,7 +274,7 @@ function Deploy-LmCoreToTestCells {
         Copy-Item -LiteralPath $BridgeJar -Destination $bridgeJarTarget -Force
         Set-BridgeConfig -ConfigPath $bridgeConfigTarget
     }
-    Write-Host "[LmCore] Prepared BC bridge -> $bridgeJarTarget"
+    Write-SmokeHost "[LmCore] Prepared BC bridge -> $bridgeJarTarget"
 }
 
 function Invoke-TestCellBcSmoke {
@@ -245,66 +302,145 @@ function Invoke-TestCellBcSmoke {
         $args += @("-Owner", $Owner)
     }
 
-    Write-Host "[LmCore] Running BC smoke with command template: lmcorebridge send {target}"
-    & powershell -ExecutionPolicy Bypass -File $scriptPath @args
-    if ($LASTEXITCODE -ne 0) {
+    Write-SmokeHost "[LmCore] Running BC smoke with command template: lmcorebridge send {target}"
+    $output = & powershell -ExecutionPolicy Bypass -File $scriptPath @args
+    $exitCode = $LASTEXITCODE
+    $text = ($output | Out-String).Trim()
+    $jsonResult = $null
+    if (-not [string]::IsNullOrWhiteSpace($text)) {
+        try {
+            $jsonResult = $text | ConvertFrom-Json
+        } catch {
+            Add-SmokeError "Run-TestCellBcSmoke returned non-JSON output: $($_.Exception.Message)"
+        }
+    }
+
+    $result = [pscustomobject]@{
+        exitCode = $exitCode
+        text = $text
+        json = $jsonResult
+    }
+
+    if ($Scenario -eq "source-timeout") {
+        if ($exitCode -eq 0 -and $jsonResult -and $jsonResult.ok) {
+            throw "Run-TestCellBcSmoke unexpectedly succeeded for source-timeout scenario."
+        }
+        if (-not $jsonResult) {
+            throw "Run-TestCellBcSmoke did not return JSON for source-timeout scenario."
+        }
+        $scenarioErrors = @($jsonResult.errors | ForEach-Object { [string]$_ })
+        $crossAttempted = $false
+        if ($jsonResult.steps) {
+            if ($null -ne $jsonResult.steps.crossServerCommand) {
+                $crossAttempted = $true
+            }
+            if ($jsonResult.steps.crossServerCommands -and @($jsonResult.steps.crossServerCommands).Count -gt 0) {
+                $crossAttempted = $true
+            }
+        }
+        $targetCancelled = @($scenarioErrors | Where-Object { $_ -like "Bot did not reach target backend*" }).Count -gt 0
+        if (-not $crossAttempted -or -not $targetCancelled) {
+            throw "Run-TestCellBcSmoke failed before expected source-timeout barrier path: $($scenarioErrors -join '; ')"
+        }
+        return $result
+    }
+
+    if ($exitCode -ne 0 -or -not $jsonResult -or -not $jsonResult.ok) {
         throw "Run-TestCellBcSmoke failed."
     }
+    return $result
 }
 
-if (-not (Test-Path -LiteralPath $BridgePom)) {
-    throw "waterfall bridge pom not found: $BridgePom"
-}
-if (-not (Test-Path -LiteralPath $CorePom)) {
-    throw "LmCore pom not found: $CorePom"
-}
+try {
+    if (-not (Test-Path -LiteralPath $BridgePom)) {
+        throw "waterfall bridge pom not found: $BridgePom"
+    }
+    if (-not (Test-Path -LiteralPath $CorePom)) {
+        throw "LmCore pom not found: $CorePom"
+    }
 
-if (-not $SkipBuild) {
-    if ($Package -or $UseTestCellBc) {
-        Invoke-MavenGoal $CorePom "package"
-        Invoke-MavenGoal $BridgePom "package"
+    if (-not $SkipBuild) {
+        if ($Package -or $UseTestCellBc) {
+            Invoke-MavenGoal $CorePom "package"
+            Invoke-MavenGoal $BridgePom "package"
+        } else {
+            Invoke-MavenGoal $BridgePom "test"
+        }
+    }
+
+    if ($UseTestCellBc) {
+        try {
+            Deploy-LmCoreToTestCells
+            if ($Scenario -eq "source-timeout") {
+                $SmokeResult.details.faultInjection = "source backend channel is temporarily set to $ScenarioBackendNoAckChannel while proxy sends $ScenarioProxyChannel"
+                $SmokeResult.details.proxyTimeoutMs = $ScenarioProxyTimeoutMs
+            }
+            if ($DryRun) {
+                Write-SmokeHost "[LmCore] DryRun enabled; skipped starting BC/test-cells."
+                $SmokeResult.observedState = "dry-run"
+                $SmokeResult.ok = $true
+            } else {
+                $testCellResult = Invoke-TestCellBcSmoke
+                $SmokeResult.details.testCell = $testCellResult.json
+                if ($Scenario -eq "source-timeout") {
+                    $SmokeResult.observedState = "transfer-cancelled"
+                    $SmokeResult.ok = $true
+                } else {
+                    $SmokeResult.observedState = "transfer-succeeded"
+                    $SmokeResult.ok = $true
+                }
+            }
+        } finally {
+            if ($KeepDeployment) {
+                Write-SmokeHost "[LmCore] KeepDeployment enabled; temporary test-cell files were not restored."
+                $SmokeResult.cleanup.deploymentRestored = $false
+            } else {
+                Restore-DeploymentSnapshots
+                $SmokeResult.cleanup.deploymentRestored = $true
+            }
+        }
     } else {
-        Invoke-MavenGoal $BridgePom "test"
+        $SmokeResult.observedState = if ($DryRun) { "dry-run" } else { "manual-checklist" }
+        $SmokeResult.ok = $true
+    }
+
+    Write-SmokeHost ""
+    Write-SmokeHost "[LmCore] Waterfall bridge bot smoke checklist"
+    Write-SmokeHost "1. Start the proxy with LmCoreWaterfallBridge loaded."
+    Write-SmokeHost "2. Make sure Bukkit LmCore and Waterfall bridge use the same player-state channel and shared secret."
+    Write-SmokeHost "3. Run on proxy console: lmcorebridge servers"
+
+    $HasPlayer = -not [string]::IsNullOrWhiteSpace($PlayerName)
+    $HasTarget = -not [string]::IsNullOrWhiteSpace($TargetServer)
+    if ($HasPlayer -and $HasTarget) {
+        Write-SmokeHost "4. Run on proxy console: lmcorebridge send $PlayerName $TargetServer"
+        Write-SmokeHost "5. Or run as bot/player: /lmcorebridge send $TargetServer"
+    } else {
+        Write-SmokeHost "4. Re-run with -PlayerName <name> -TargetServer <server> to print exact transfer commands."
+        Write-SmokeHost "5. Manual command format: lmcorebridge send <player> <server>"
+        Write-SmokeHost "6. Bot/player command format: /lmcorebridge send <server>"
+    }
+
+    Write-SmokeHost ""
+    if ($Scenario -eq "source-timeout") {
+        Write-SmokeHost "[LmCore] Scenario source-timeout: source backend deliberately does not receive the prepare message; proxy should cancel transfer."
+    } else {
+        Write-SmokeHost "[LmCore] Expected result: transfer succeeds only after source Bukkit prepares player-state transfer intent."
+    }
+    Write-SmokeHost "[LmCore] Failure result: transfer is cancelled and the configured player-state fail message is shown."
+    if ($UseTestCellBc) {
+        Write-SmokeHost "[LmCore] Test-cell mode command template: lmcorebridge send {target}"
+    }
+} catch {
+    Add-SmokeError $_.Exception.Message
+    $SmokeResult.observedState = "failed"
+    $SmokeResult.ok = $false
+    if (-not $Json) {
+        Write-Error $_.Exception.Message
     }
 }
 
-if ($UseTestCellBc) {
-    try {
-        Deploy-LmCoreToTestCells
-        if ($DryRun) {
-            Write-Host "[LmCore] DryRun enabled; skipped starting BC/test-cells."
-        } else {
-            Invoke-TestCellBcSmoke
-        }
-    } finally {
-        if ($KeepDeployment) {
-            Write-Host "[LmCore] KeepDeployment enabled; temporary test-cell files were not restored."
-        } else {
-            Restore-DeploymentSnapshots
-        }
-    }
-}
-
-Write-Host ""
-Write-Host "[LmCore] Waterfall bridge bot smoke checklist"
-Write-Host "1. Start the proxy with LmCoreWaterfallBridge loaded."
-Write-Host "2. Make sure Bukkit LmCore and Waterfall bridge use the same player-state channel and shared secret."
-Write-Host "3. Run on proxy console: lmcorebridge servers"
-
-$HasPlayer = -not [string]::IsNullOrWhiteSpace($PlayerName)
-$HasTarget = -not [string]::IsNullOrWhiteSpace($TargetServer)
-if ($HasPlayer -and $HasTarget) {
-    Write-Host "4. Run on proxy console: lmcorebridge send $PlayerName $TargetServer"
-    Write-Host "5. Or run as bot/player: /lmcorebridge send $TargetServer"
-} else {
-    Write-Host "4. Re-run with -PlayerName <name> -TargetServer <server> to print exact transfer commands."
-    Write-Host "5. Manual command format: lmcorebridge send <player> <server>"
-    Write-Host "6. Bot/player command format: /lmcorebridge send <server>"
-}
-
-Write-Host ""
-Write-Host "[LmCore] Expected result: transfer succeeds only after source Bukkit prepares player-state transfer intent."
-Write-Host "[LmCore] Failure result: transfer is cancelled and the configured player-state fail message is shown."
-if ($UseTestCellBc) {
-    Write-Host "[LmCore] Test-cell mode command template: lmcorebridge send {target}"
+Complete-SmokeResult
+if (-not $SmokeResult.ok) {
+    exit 1
 }
