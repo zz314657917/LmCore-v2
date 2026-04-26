@@ -112,20 +112,27 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
         Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
             @Override
             public void run() {
-                boolean released = false;
+                boolean prepared = false;
                 String code = "OK";
-                String message = "released";
+                String message = "prepared";
                 try {
-                    released = playerStates.releaseAll(playerId, true, releaseTimeout);
-                    if (!released) {
-                        code = "RELEASE_FAILED";
-                        message = "player-state release returned false";
+                    long deadlineAt = request.requestedAt() + releaseTimeout;
+                    prepared = playerStates.prepareTransfer(
+                            playerId,
+                            request.requestId(),
+                            request.targetServerId(),
+                            deadlineAt,
+                            releaseTimeout
+                    );
+                    if (!prepared) {
+                        code = "PREPARE_FAILED";
+                        message = "player-state prepare returned false";
                     }
                 } catch (Exception exception) {
                     code = "ERROR";
                     message = safeMessage(exception);
                 }
-                sendResult(player, request, released, code, message);
+                sendResult(player, request, prepared, code, message);
             }
         });
     }

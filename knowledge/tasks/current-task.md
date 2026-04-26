@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase2-implemented
+status: phase3-implemented
 last_verified: 2026-04-26
 ---
 
@@ -27,11 +27,11 @@ last_verified: 2026-04-26
 
 # 当前状态
 
-Phase 1 `lease_epoch` fencing 已实现并通过验证。Phase 2 `transfer intent` 表和内部 JDBC store 也已实现并通过定向测试。Phase 1 实施计划保留在：
+Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare 都已实现并通过测试。Phase 1 实施计划保留在：
 
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
-Phase 2 当前只覆盖 transfer intent DDL、包内模型、create/read/update、过期标记，不接入 Bukkit source prepare 或 Waterfall 协议。
+Phase 3 已把 Bukkit source 屏障从直接 `releaseAll` 切到 `prepareTransfer`。prepare 成功会保存 dirty snapshot、标记 session `TRANSFER_READY`、写入 `transfer_id`，并移除源服本地 entry；prepare 失败会标记 intent `FAILED` 并回滚已标记 session。
 
 # Phase 1 关键验收
 
@@ -49,7 +49,8 @@ Phase 2 当前只覆盖 transfer intent DDL、包内模型、create/read/update�
 - `mvn -f waterfall-bridge/pom.xml test`：通过，9 tests。
 - `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，3 tests。
 - `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#coordinatorCreatesTransferIntentTable" test`：通过，1 test。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#prepareTransferFlushesDirtySnapshotAndKeepsSessionForTarget+prepareTransferFailsClosedWhenDirtySaveFails" test`：通过，2 tests。
 
 # 下一步
 
-进入 Phase 3：Bukkit source 侧新增 prepare transfer，dirty 保存成功后标记 session `TRANSFER_READY`，并开始把 proxy barrier 从 release 模式迁到 prepare 模式。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+进入 Phase 4：target load 消费 transfer intent，只允许目标服用 `transfer_id + lease_epoch` 原子接管 session。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

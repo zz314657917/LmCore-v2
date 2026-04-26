@@ -21,7 +21,7 @@ V2 要解决 V1 仍然难以彻底规避的跨服时间差问题：代理超时�
 `lmcore_player_state_session` 增加：
 
 - `lease_epoch BIGINT NOT NULL DEFAULT 0`
-- `transfer_id VARCHAR(36)`，Phase 2/3 使用
+- `transfer_id VARCHAR(36)`
 
 新增 `lmcore_player_state_transfer`：
 
@@ -60,9 +60,12 @@ V2 要解决 V1 仍然难以彻底规避的跨服时间差问题：代理超时�
 
 ## Phase 3: source prepare
 
+- 状态：已实现，2026-04-26 验证通过。
 - Bukkit 屏障请求转入 prepare 模式。
 - dirty 保存失败则 transfer fail-closed。
 - prepare 成功后标记 session `TRANSFER_READY`。
+- prepare 成功后不删除数据库 session；源服本地 entry 移除，避免继续写旧快照。
+- prepare 失败会把 intent 标记为 `FAILED`，并回滚已标记的 session 到 `READY`。
 
 ## Phase 4: target consume
 

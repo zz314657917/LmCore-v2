@@ -48,6 +48,7 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -423,6 +424,74 @@ public class DefaultPlayerStateSyncServiceTest {
         assertEquals(targetSessionId, readSessionId(PLAYER_ID));
         assertEquals("server-b", readSessionOwner(PLAYER_ID));
         assertEquals(PlayerStateLoadState.STALE, handleA.loadState(PLAYER_ID));
+    }
+
+    @Test
+    public void prepareTransferFlushesDirtySnapshotAndKeepsSessionForTarget() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> updated = new HashMap<String, Integer>();
+        updated.put("prepare-transfer", 501);
+        handle.setSnapshot(PLAYER_ID, updated);
+        String transferId = "00000000-0000-0000-0000-00000000aa01";
+
+        assertTrue(service.prepareTransfer(PLAYER_ID, transferId, "server-b", System.currentTimeMillis() + 5000L, 5000L));
+
+        assertEquals(501, readLevel("prepare-transfer"));
+        assertNotNull(readSessionId(PLAYER_ID));
+        assertEquals("TRANSFER_READY", readSessionLoadState(PLAYER_ID));
+        assertEquals(transferId, readSessionTransferId(PLAYER_ID));
+        assertEquals(PlayerStateTransferIntentStore.STATE_READY, readTransferIntentState(transferId));
+        assertEquals(PlayerStateLoadState.NOT_REQUESTED, handle.loadState(PLAYER_ID));
+    }
+
+    @Test
+    public void prepareTransferFailsClosedWhenDirtySaveFails() throws Exception {
+        DatabaseRegistryService faultyRegistry = new SingleServiceDatabaseRegistry(
+                new FaultInjectingDatabaseService(
+                        new TestDatabaseService(jdbcUrl, true),
+                        "INSERT INTO lmcore_player_state_revision",
+                        new SQLException("simulated revision insert failure", "08006")
+                )
+        );
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                faultyRegistry,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> updated = new HashMap<String, Integer>();
+        updated.put("prepare-transfer-fail", 502);
+        handle.setSnapshot(PLAYER_ID, updated);
+        String transferId = "00000000-0000-0000-0000-00000000aa02";
+
+        assertTrue(!service.prepareTransfer(PLAYER_ID, transferId, "server-b", System.currentTimeMillis() + 5000L, 5000L));
+
+        assertEquals(-1, readLevel("prepare-transfer-fail"));
+        assertEquals("READY", readSessionLoadState(PLAYER_ID));
+        assertNull(readSessionTransferId(PLAYER_ID));
+        assertEquals(PlayerStateTransferIntentStore.STATE_FAILED, readTransferIntentState(transferId));
+        assertEquals(PlayerStateLoadState.FAILED, handle.loadState(PLAYER_ID));
     }
 
     @Test
@@ -1004,6 +1073,39 @@ public class DefaultPlayerStateSyncServiceTest {
              PreparedStatement statement = connection.prepareStatement(
                      "SELECT session_id FROM lmcore_player_state_session WHERE player_uuid = ?")) {
             statement.setString(1, playerId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getString(1) : null;
+            }
+        }
+    }
+
+    private String readSessionLoadState(UUID playerId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT load_state FROM lmcore_player_state_session WHERE player_uuid = ?")) {
+            statement.setString(1, playerId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getString(1) : null;
+            }
+        }
+    }
+
+    private String readSessionTransferId(UUID playerId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT transfer_id FROM lmcore_player_state_session WHERE player_uuid = ?")) {
+            statement.setString(1, playerId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getString(1) : null;
+            }
+        }
+    }
+
+    private String readTransferIntentState(String transferId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT state FROM lmcore_player_state_transfer WHERE transfer_id = ?")) {
+            statement.setString(1, transferId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next() ? resultSet.getString(1) : null;
             }

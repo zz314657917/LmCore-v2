@@ -13,4 +13,12 @@ public interface PlayerStateSyncService {
     List<String> statusLines();
 
     boolean releaseAll(UUID playerId, boolean flushFirst, long timeoutMillis);
+
+    default boolean prepareTransfer(UUID playerId,
+                                    String transferId,
+                                    String targetServerId,
+                                    long deadlineAt,
+                                    long timeoutMillis) {
+        return releaseAll(playerId, true, timeoutMillis);
+    }
 }

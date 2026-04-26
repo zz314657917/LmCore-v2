@@ -56,6 +56,16 @@ final class PlayerStateTransferIntentStore {
         }
     }
 
+    static void createIfAbsent(Connection connection, PlayerStateTransferIntent intent) throws SQLException {
+        try {
+            create(connection, intent);
+        } catch (SQLException exception) {
+            if (!isDuplicateKey(exception)) {
+                throw exception;
+            }
+        }
+    }
+
     static PlayerStateTransferIntent find(Connection connection, String transferId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT transfer_id, player_uuid, source_server_id, target_server_id, state, fencing_token, " +
@@ -106,6 +116,31 @@ final class PlayerStateTransferIntentStore {
         }
     }
 
+    static boolean markReady(Connection connection, String transferId, long preparedAt) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE lmcore_player_state_transfer SET state = ?, prepared_at = ?, error_code = NULL " +
+                        "WHERE transfer_id = ? AND (state = ? OR state = ?)")) {
+            statement.setString(1, STATE_READY);
+            statement.setLong(2, preparedAt);
+            statement.setString(3, transferId);
+            statement.setString(4, STATE_REQUESTED);
+            statement.setString(5, STATE_READY);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
+    static boolean markFailed(Connection connection, String transferId, String errorCode) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE lmcore_player_state_transfer SET state = ?, error_code = ? " +
+                        "WHERE transfer_id = ? AND state <> ?")) {
+            statement.setString(1, STATE_FAILED);
+            statement.setString(2, errorCode);
+            statement.setString(3, transferId);
+            statement.setString(4, STATE_COMMITTED);
+            return statement.executeUpdate() > 0;
+        }
+    }
+
     private static PlayerStateTransferIntent read(ResultSet resultSet) throws SQLException {
         return new PlayerStateTransferIntent(
                 resultSet.getString("transfer_id"),
@@ -133,5 +168,20 @@ final class PlayerStateTransferIntentStore {
     private static Long nullableLong(ResultSet resultSet, String column) throws SQLException {
         long value = resultSet.getLong(column);
         return resultSet.wasNull() ? null : value;
+    }
+
+    private static boolean isDuplicateKey(SQLException exception) {
+        SQLException current = exception;
+        while (current != null) {
+            String sqlState = current.getSQLState();
+            String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
+            if ("23505".equals(sqlState)
+                    || current.getErrorCode() == 1062
+                    || message.contains("duplicate")) {
+                return true;
+            }
+            current = current.getNextException();
+        }
+        return false;
     }
 }
