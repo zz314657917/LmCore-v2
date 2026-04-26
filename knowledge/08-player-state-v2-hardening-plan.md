@@ -101,6 +101,8 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：V2 在测试服先可控上线，再决定是否替换 V1。
 
+状态：已写入 `knowledge/10-player-state-v2-rollout-checklist.md`，2026-04-26。清单覆盖上线硬门槛、推荐配置、必跑验证、灰度顺序、观察指标、回滚边界和停止灰度条件。
+
 建议步骤：
 
 1. 在 V2 测试服启用 proxy barrier 与 shared secret，确认 `/lmcore status` 无红色风险。

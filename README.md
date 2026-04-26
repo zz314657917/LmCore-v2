@@ -207,6 +207,8 @@ player-state-transfer-barrier:
 
 业务插件接入玩家状态 V2 前先阅读 `knowledge/09-player-state-integration-contract.md`。核心约束是：只在 `ensureLoaded` 返回 `READY` 后读写 snapshot，保存失败态必须 fail-closed，不能在 Bukkit 主线程阻塞等待 `flush/release`，也不能绕过 LmCore 直接写协调表。
 
+测试服灰度前按 `knowledge/10-player-state-v2-rollout-checklist.md` 检查 shared secret、channel、schema、`/lmcore status` 风险项和 smoke 命令。
+
 ### 转服 smoke 脚本
 
 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 用于本地 Waterfall/BC 转服验证，支持 `-Scenario success` 和 `-Scenario source-timeout`：

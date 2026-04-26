@@ -17,7 +17,8 @@ last_verified: 2026-04-15
 6. `knowledge/07-player-state-v2-plan.md`
 7. `knowledge/08-player-state-v2-hardening-plan.md`
 8. `knowledge/09-player-state-integration-contract.md`
-9. `knowledge/tasks/current-task.md`
+9. `knowledge/10-player-state-v2-rollout-checklist.md`
+10. `knowledge/tasks/current-task.md`
 
 # 目录
 - `00-start-here.md`：AI 入口
@@ -29,4 +30,5 @@ last_verified: 2026-04-15
 - `07-player-state-v2-plan.md`：玩家状态 V2 设计与阶段计划
 - `08-player-state-v2-hardening-plan.md`：玩家状态 V2 硬化、smoke 与运维计划
 - `09-player-state-integration-contract.md`：下游业务插件接入玩家状态 V2 的合同
+- `10-player-state-v2-rollout-checklist.md`：玩家状态 V2 发布与灰度检查清单
 - `tasks/current-task.md`：当前任务状态
