@@ -55,5 +55,5 @@ last_verified: 2026-04-26
 
 # 2026-04-26 Phase 8 补充
 - `scripts/Invoke-WaterfallBridgeSmoke.ps1` 已支持 `-Scenario success|source-timeout` 与 `-Json` 结构化输出；`source-timeout` 使用 test-cell 临时 channel mismatch 模拟源服不回 ack，不把故障注入暴露为生产配置。
-- `source-timeout` 真实 test-cell 已跑通，判据以 Waterfall 日志为准：必须出现 `blocked transfer ... source server did not acknowledge`，且阻断后不能出现目标服 `ServerConnector [target] has connected`。
+- `success` 与 `source-timeout` 真实 test-cell 已跑通，判据以 Waterfall 日志为准：成功必须出现目标服 `ServerConnector [target] has connected`；超时必须出现 `blocked transfer ... source server did not acknowledge`，且阻断后不能出现目标服连接。
 - `scripts/Test-WaterfallBridgeSmoke.ps1` 是轻量脚本契约测试，当前只验证 `success` 和 `source-timeout` 的 dry-run JSON 输出。

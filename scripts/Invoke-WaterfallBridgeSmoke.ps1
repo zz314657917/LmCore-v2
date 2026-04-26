@@ -239,6 +239,33 @@ function Get-SourceTimeoutObservation {
     }
 }
 
+function Get-TargetConnectObservation {
+    $targetConnected = $false
+    $targetLine = -1
+    if ([string]::IsNullOrWhiteSpace($BcLatestLogPath) -or -not (Test-Path -LiteralPath $BcLatestLogPath)) {
+        return [ordered]@{
+            targetConnected = $false
+            source = "bc-log-missing"
+            logPath = $BcLatestLogPath
+        }
+    }
+
+    $lines = [System.IO.File]::ReadAllLines($BcLatestLogPath, [System.Text.UTF8Encoding]::new($false))
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $line = [string]$lines[$i]
+        if ($line.IndexOf("ServerConnector [$TargetBackendId] has connected", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $targetConnected = $true
+            $targetLine = $i
+        }
+    }
+
+    return [ordered]@{
+        targetConnected = $targetConnected
+        targetLine = $targetLine
+        logPath = $BcLatestLogPath
+    }
+}
+
 function Restore-DeploymentSnapshots {
     for ($i = $DeploymentSnapshots.Count - 1; $i -ge 0; $i--) {
         $snapshot = $DeploymentSnapshots[$i]
@@ -469,8 +496,14 @@ try {
                         throw "source-timeout was not observed in BC log."
                     }
                 } else {
-                    $SmokeResult.observedState = "transfer-succeeded"
-                    $SmokeResult.ok = $true
+                    $targetObservation = Get-TargetConnectObservation
+                    $SmokeResult.details.targetObservation = $targetObservation
+                    if ($targetObservation.targetConnected) {
+                        $SmokeResult.observedState = "transfer-succeeded"
+                        $SmokeResult.ok = $true
+                    } else {
+                        throw "success transfer was not observed in BC log."
+                    }
                 }
             }
         } finally {

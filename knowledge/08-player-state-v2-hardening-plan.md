@@ -40,7 +40,7 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：把“源服慢、代理超时、目标抢跑、源服崩溃、第三服误接管”变成可重复脚本，而不是只靠人工撞。
 
-状态：已开始，2026-04-26。`scripts/Invoke-WaterfallBridgeSmoke.ps1` 已接入 `-Scenario success|source-timeout` 和 `-Json` 汇总输出；`source-timeout` 当前通过 test-cell 临时 channel mismatch 模拟“源服不回 ack”，不向生产配置开放慢 store 或故障注入开关。真实 `source-timeout` 已跑通，wrapper 以 Waterfall 日志确认 `blocked transfer ... source server did not acknowledge` 且阻断后未连接目标服，避免 BlackBoxPro target relay 在失败场景误判成功。剩余 `target-wrong-server`、`source-crash-after-ready`、`multi-handle` 仍待后续扩展。
+状态：已开始，2026-04-26。`scripts/Invoke-WaterfallBridgeSmoke.ps1` 已接入 `-Scenario success|source-timeout` 和 `-Json` 汇总输出；`source-timeout` 当前通过 test-cell 临时 channel mismatch 模拟“源服不回 ack”，不向生产配置开放慢 store 或故障注入开关。真实 `success` 和 `source-timeout` 已跑通，wrapper 以 Waterfall 日志确认目标连接或 `blocked transfer ... source server did not acknowledge`，避免 BlackBoxPro target relay 在失败场景误判成功。剩余 `target-wrong-server`、`source-crash-after-ready`、`multi-handle` 仍待后续扩展。
 
 建议实现：
 
