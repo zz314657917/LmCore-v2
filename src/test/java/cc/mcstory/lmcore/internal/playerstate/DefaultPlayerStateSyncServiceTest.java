@@ -801,6 +801,31 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void coordinatorCreatesTransferIntentTable() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) FROM lmcore_player_state_transfer")) {
+            assertTrue(resultSet.next());
+            assertEquals(0L, resultSet.getLong(1));
+        }
+    }
+
+    @Test
     public void flushFailsFastOnPrimaryThreadWhenWorkIsPending() throws Exception {
         CountDownLatch loadStarted = new CountDownLatch(1);
         CountDownLatch releaseLoad = new CountDownLatch(1);

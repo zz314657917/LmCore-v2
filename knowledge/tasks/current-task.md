@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: phase1-implemented
+status: phase2-implemented
 last_verified: 2026-04-26
 ---
 
@@ -27,11 +27,11 @@ last_verified: 2026-04-26
 
 # 当前状态
 
-Phase 1 `lease_epoch` fencing 已实现并通过验证。实施计划保留在：
+Phase 1 `lease_epoch` fencing 已实现并通过验证。Phase 2 `transfer intent` 表和内部 JDBC store 也已实现并通过定向测试。Phase 1 实施计划保留在：
 
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
-本阶段只覆盖 `lease_epoch` fencing，没有实现 transfer intent 或桥接协议改造。
+Phase 2 当前只覆盖 transfer intent DDL、包内模型、create/read/update、过期标记，不接入 Bukkit source prepare 或 Waterfall 协议。
 
 # Phase 1 关键验收
 
@@ -47,7 +47,9 @@ Phase 1 `lease_epoch` fencing 已实现并通过验证。实施计划保留在�
 - `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，28 tests。
 - `mvn test`：通过，44 tests。
 - `mvn -f waterfall-bridge/pom.xml test`：通过，9 tests。
+- `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，3 tests。
+- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#coordinatorCreatesTransferIntentTable" test`：通过，1 test。
 
 # 下一步
 
-进入 Phase 2：新增 `lmcore_player_state_transfer` intent 表与内部 create/read/update 模型。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+进入 Phase 3：Bukkit source 侧新增 prepare transfer，dirty 保存成功后标记 session `TRANSFER_READY`，并开始把 proxy barrier 从 release 模式迁到 prepare 模式。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。

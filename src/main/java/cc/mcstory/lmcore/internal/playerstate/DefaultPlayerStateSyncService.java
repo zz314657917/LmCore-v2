@@ -1154,6 +1154,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                             "updated_by_server VARCHAR(64) NOT NULL," +
                             "updated_by_session VARCHAR(36) NOT NULL," +
                             "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
+                    PlayerStateTransferIntentStore.ensureTable(statement);
                     coordinatorTablesReady = true;
                     coordinatorTablesReadyKey = coordinatorKey;
                 } catch (SQLException exception) {

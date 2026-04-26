@@ -52,9 +52,11 @@ V2 要解决 V1 仍然难以彻底规避的跨服时间差问题：代理超时�
 
 ## Phase 2: transfer intent table
 
+- 状态：已实现，2026-04-26 验证通过。
 - 新增 intent 表 DDL 与内部模型。
 - 支持 create/read/update intent。
 - 支持过期 intent 标记，不直接物理删除。
+- 当前只提供内部 JDBC store 与表结构，尚未接入 Bukkit source prepare 或 Waterfall 协议。
 
 ## Phase 3: source prepare
 
