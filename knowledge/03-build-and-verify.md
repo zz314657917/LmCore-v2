@@ -1,7 +1,7 @@
 ---
 title: Build And Verify
 type: build
-repo: LmCore
+repo: LmCore-v2
 last_verified: 2026-04-25
 ---
 

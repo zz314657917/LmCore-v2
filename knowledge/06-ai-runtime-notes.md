@@ -1,7 +1,7 @@
 ---
 title: AI Runtime Notes
 type: troubleshooting
-repo: LmCore
+repo: LmCore-v2
 last_verified: 2026-04-18
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Current Focus
 type: status
-repo: LmCore
+repo: LmCore-v2
 last_verified: 2026-04-26
 ---
 

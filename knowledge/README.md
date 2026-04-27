@@ -1,12 +1,12 @@
 ---
 title: LmCore Knowledge Base
 type: index
-repo: LmCore
-last_verified: 2026-04-15
+repo: LmCore-v2
+last_verified: 2026-04-27
 ---
 
 # 说明
-这是 `LmCore` 的结构化知识库。目标是让新会话先读入口、项目地图和构建验证，再按需补充当前任务，而不是反复翻整仓源码。
+这是 `LmCore-v2` 的结构化知识库。目标是让新会话先读入口、项目地图和构建验证，再按需补充当前任务与阶段时间轴，而不是反复翻整仓源码。
 
 # 推荐阅读顺序
 1. `knowledge/01-project-map.md`
@@ -19,6 +19,7 @@ last_verified: 2026-04-15
 8. `knowledge/09-player-state-integration-contract.md`
 9. `knowledge/10-player-state-v2-rollout-checklist.md`
 10. `knowledge/tasks/current-task.md`
+11. `knowledge/tasks/timeline.md`
 
 # 目录
 - `00-start-here.md`：AI 入口
@@ -32,3 +33,4 @@ last_verified: 2026-04-15
 - `09-player-state-integration-contract.md`：下游业务插件接入玩家状态 V2 的合同
 - `10-player-state-v2-rollout-checklist.md`：玩家状态 V2 发布与灰度检查清单
 - `tasks/current-task.md`：当前任务状态
+- `tasks/timeline.md`：阶段历史时间轴
