@@ -29,6 +29,8 @@ last_verified: 2026-04-27
 
 Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 7 的 `/lmcore status` 已补“玩家状态转服屏障”章节，能显示 barrier 详细状态和 shared-secret / disabled / inactive 风险。Phase 8 已扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出，当前已覆盖 `success`、`source-timeout`、`target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 9 已接入基础 schema 护栏：`player-state.schema-auto-migrate` 默认开启，关闭后只读校验并 fail-fast，`/lmcore playerstate schema` 可输出三张协调表的列和主键状态；`scripts/Test-PlayerStateMySqlSchema.ps1` 可真实验证 MySQL 旧 transfer 表主键迁移并自动清理临时库。Phase 10 已补下游玩家状态 V2 接入合同 `knowledge/09-player-state-integration-contract.md`。Phase 11 已补发布与灰度清单 `knowledge/10-player-state-v2-rollout-checklist.md`。Phase 12 已新增统一发布 smoke 入口 `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1` 与回归测试 `scripts/Test-PlayerStateV2ReleaseSmoke.ps1`，可一条命令聚合 schema、BC success、BC source-timeout 与 diagnostics。Phase 1 实施计划保留在：
 
+2026-04-27 已完成第一个业务插件试点：`F:/mcplugins/LmSkillView` 的技能升级等级已接入 `LmCore-v2` 的 `PlayerStateSyncService`，并通过本地 MySQL / test-cell smoke。该试点证明 V2 可以作为业务插件依赖替换 V1 进行灰度，但尚不代表可无条件全量替换 V1；全量替换前仍需逐个下游插件按接入合同跑 smoke，并确认 Waterfall bridge 与生产配置一致。
+
 - `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
 
 Phase 3 已把 Bukkit source 屏障从直接 `releaseAll` 切到 `prepareTransfer`。prepare 成功会保存 dirty snapshot、标记 session `TRANSFER_READY`、写入 `transfer_id`，并移除源服本地 entry；prepare 失败会标记 intent `FAILED` 并回滚已标记 session。
@@ -108,6 +110,7 @@ Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds`
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-TestCellLmCoreDiagnostics.ps1" -SkipBuild -Json -CellId cell-02`：通过，真实 test-cell 启动 LmCore 后执行 `/lmcore status` 与 `/lmcore playerstate schema`；脚本会准备临时 MySQL schema、验证 transfer 旧主键迁移、补齐 session/revision 协调表、检查无 `PROXY_BARRIER_*` / `SQL_TIMEOUT_DISABLED` / `WORKER_QUEUE_NEAR_FULL` / `OPEN_TRANSFER_OLDEST_MS` 风险，并在结束后 stop、restore、release、删除临时库。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateV2ReleaseSmoke.ps1"`：通过，覆盖统一发布 smoke wrapper 的 JSON 聚合、BC success/source-timeout 双场景调用和失败短路。
 - `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1" -SkipBuild -Json`：通过，统一入口顺序执行 schema smoke、Waterfall bridge smoke 契约测试、真实 BC `success`、真实 BC `source-timeout`、真实 LmCore diagnostics；输出 `ok=true`，`bcSuccess.observedState=transfer-succeeded`，`bcSourceTimeout.observedState=transfer-cancelled`，`diagnostics.commands` 两条命令均 `ok=true`，总 cleanup 显示 `deploymentRestored=true`、`databaseDropped=true`、`diagnosticDatabaseDropped=true`、`leaseReleased=true`。
+- `F:/mcplugins/LmSkillView` 业务试点：`mvn test` 通过；`blackboxpro-manual-session` 以 `F:/mcplugins/LmCore-v2/target/lm-core-1.1.0-SNAPSHOT.jar` 部署为 `LmCore.jar` 后，`open` 返回 `ok=true`、`relayOk=true`、`botReady=true`、`profileHealthOk=true`，`close` 返回 `ok=true` 并恢复 test-cell 基线 `LmCore.jar=1510548`。
 
 # 下一步
 
@@ -119,4 +122,4 @@ Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`
 
 - `knowledge/08-player-state-v2-hardening-plan.md`
 
-下一步建议选择低风险业务插件按 `knowledge/09-player-state-integration-contract.md` 做 V2 接入试点；发布前统一验证入口已收口为 `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1 -SkipBuild -Json`。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。
+下一步建议继续选择低风险业务插件按 `knowledge/09-player-state-integration-contract.md` 做 V2 接入试点；发布前统一验证入口已收口为 `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1 -SkipBuild -Json`。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。当前可替代 V1 的范围是“已按合同完成 smoke 的试点插件”，不是全量下游插件。
