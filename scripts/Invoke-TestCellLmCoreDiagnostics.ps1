@@ -70,22 +70,94 @@ function Complete-Result {
     }
 }
 
+function Convert-CommandOutputToText {
+    param([object[]]$Output)
+
+    return ([string]::Join([Environment]::NewLine, @($Output | ForEach-Object { [string]$_ }))).Trim()
+}
+
 function Invoke-ExternalJson {
     param(
         [string]$ScriptPath,
-        [string[]]$Arguments = @()
+        [string[]]$Arguments = @(),
+        [int]$TimeoutSec = 300
     )
 
-    $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @Arguments
-    $exitCode = $LASTEXITCODE
-    $text = ($output | Out-String).Trim()
+    $outputPath = [System.IO.Path]::GetTempFileName()
+    $job = Start-ExternalJsonJob -ScriptPath $ScriptPath -Arguments $Arguments -OutputPath $outputPath
+    try {
+        if (-not (Wait-Job -Job $job -Timeout ([Math]::Max(1, $TimeoutSec)))) {
+            Stop-Job -Job $job -ErrorAction SilentlyContinue
+            throw "External script timed out after ${TimeoutSec}s: $ScriptPath"
+        }
+        return Receive-ExternalJsonJob -Job $job
+    } finally {
+        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $outputPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Start-ExternalJsonJob {
+    param(
+        [string]$ScriptPath,
+        [string[]]$Arguments = @(),
+        [string]$OutputPath = ""
+    )
+
+    $argumentsJson = @($Arguments) | ConvertTo-Json -Compress -Depth 5
+    if ([string]::IsNullOrWhiteSpace($OutputPath)) {
+        $OutputPath = [System.IO.Path]::GetTempFileName()
+    }
+    return Start-Job -ScriptBlock {
+        param(
+            [string]$ChildScriptPath,
+            [string]$ChildArgumentsJson,
+            [string]$ChildOutputPath
+        )
+
+        $ChildArguments = @()
+        if (-not [string]::IsNullOrWhiteSpace($ChildArgumentsJson)) {
+            $ChildArguments = @($ChildArgumentsJson | ConvertFrom-Json)
+        }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ChildScriptPath @ChildArguments *> $ChildOutputPath
+        [pscustomobject]@{
+            exitCode = $LASTEXITCODE
+            outputPath = $ChildOutputPath
+            stderr = ""
+        }
+    } -ArgumentList $ScriptPath, $argumentsJson, $OutputPath
+}
+
+function Receive-ExternalJsonJob {
+    param([object]$Job)
+
+    if ($Job.State -eq "Failed") {
+        throw "External script job failed: $($Job.ChildJobs[0].JobStateInfo.Reason.Message)"
+    }
+    $received = @(Receive-Job -Job $Job)
+    $payload = @($received | Where-Object { $_.PSObject.Properties["exitCode"] } | Select-Object -Last 1)
+    if ($payload.Count -eq 0) {
+        return [pscustomobject]@{
+            exitCode = 0
+            text = Convert-CommandOutputToText -Output $received
+            stderr = ""
+            json = $null
+        }
+    }
     $jsonResult = $null
+    $text = if (Test-Path -LiteralPath $payload[0].outputPath) {
+        (Get-Content -Raw -Encoding UTF8 -LiteralPath $payload[0].outputPath).Trim()
+    } else {
+        ""
+    }
+    $stderrText = $payload[0].stderr
     if (-not [string]::IsNullOrWhiteSpace($text)) {
         $jsonResult = $text | ConvertFrom-Json
     }
     return [pscustomobject]@{
-        exitCode = $exitCode
+        exitCode = $payload[0].exitCode
         text = $text
+        stderr = $stderrText
         json = $jsonResult
     }
 }
@@ -99,7 +171,7 @@ function Invoke-MavenPackage {
     } finally {
         $ErrorActionPreference = $previousErrorActionPreference
     }
-    $text = ($output | Out-String).Trim()
+    $text = Convert-CommandOutputToText -Output $output
     $Result.steps.build = [ordered]@{
         exitCode = $LASTEXITCODE
         outputTail = if ($text.Length -gt 4000) { $text.Substring($text.Length - 4000) } else { $text }
@@ -122,7 +194,7 @@ function Invoke-SchemaSmokeDatabase {
         "-KeepDatabase",
         "-Json"
     )
-    $schemaSmoke = Invoke-ExternalJson -ScriptPath $schemaScript -Arguments $arguments
+    $schemaSmoke = Invoke-ExternalJson -ScriptPath $schemaScript -Arguments $arguments -TimeoutSec 180
     $Result.steps.schemaSmoke = $schemaSmoke.json
     if ($schemaSmoke.exitCode -ne 0 -or -not $schemaSmoke.json -or -not $schemaSmoke.json.ok) {
         throw "Failed to prepare diagnostic player-state schema database."
@@ -136,6 +208,49 @@ function Read-JsonFile {
         throw "JSON file not found: $Path"
     }
     return Get-Content -Raw -Encoding UTF8 -LiteralPath $Path | ConvertFrom-Json
+}
+
+function ConvertTo-FlatHashtable {
+    param([object]$InputObject)
+
+    $table = @{}
+    if ($null -eq $InputObject) {
+        return $table
+    }
+    foreach ($property in $InputObject.PSObject.Properties) {
+        $table[$property.Name] = $property.Value
+    }
+    return $table
+}
+
+function New-MergedCellObject {
+    param(
+        [hashtable]$Defaults,
+        [object]$Cell
+    )
+
+    $merged = @{}
+    foreach ($entry in $Defaults.GetEnumerator()) {
+        $merged[$entry.Key] = $entry.Value
+    }
+    foreach ($entry in (ConvertTo-FlatHashtable -InputObject $Cell).GetEnumerator()) {
+        $merged[$entry.Key] = $entry.Value
+    }
+    return [pscustomobject]$merged
+}
+
+function Read-TestCellConfig {
+    param([string]$Path)
+
+    $json = Read-JsonFile -Path $Path
+    $defaults = ConvertTo-FlatHashtable -InputObject $json.defaults
+    $cells = @($json.cells | ForEach-Object { New-MergedCellObject -Defaults $defaults -Cell $_ })
+    return [pscustomobject]@{
+        defaultCellId = $json.defaultCellId
+        defaults = [pscustomobject]$defaults
+        cells = $cells
+        version = $json.version
+    }
 }
 
 function Read-MySqlClientConfig {
@@ -381,9 +496,14 @@ function Invoke-JsonRequest {
     )
 
     try {
-        $jsonBody = $Body | ConvertTo-Json -Compress -Depth 20
-        $content = Invoke-WebRequest -Uri $Uri -Method POST -UseBasicParsing -TimeoutSec $TimeoutSec -ContentType 'application/json; charset=utf-8' -Body $jsonBody |
-            Select-Object -ExpandProperty Content
+        if ($null -eq $Body) {
+            $content = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec $TimeoutSec |
+                Select-Object -ExpandProperty Content
+        } else {
+            $jsonBody = $Body | ConvertTo-Json -Compress -Depth 20
+            $content = Invoke-WebRequest -Uri $Uri -Method POST -UseBasicParsing -TimeoutSec $TimeoutSec -ContentType 'application/json; charset=utf-8' -Body $jsonBody |
+                Select-Object -ExpandProperty Content
+        }
         return [ordered]@{
             ok = $true
             content = $content
@@ -416,6 +536,55 @@ function Invoke-PluginAction {
     }
 }
 
+function Invoke-ModStatus {
+    param(
+        [object]$Cell,
+        [int]$TimeoutSec = 10
+    )
+
+    $uri = "http://127.0.0.1:$($Cell.modHttpPort)/status"
+    return Invoke-JsonRequest -Uri $uri -TimeoutSec $TimeoutSec -Body $null
+}
+
+function Wait-TestCellRelayReady {
+    param(
+        [object]$Cell,
+        [int]$TimeoutSec = 90
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $last = [ordered]@{}
+    while ((Get-Date) -lt $deadline) {
+        $pluginStatus = Invoke-JsonRequest -Uri "http://127.0.0.1:$($Cell.pluginHttpPort)/status" -TimeoutSec 5 -Body $null
+        $modStatus = Invoke-ModStatus -Cell $Cell -TimeoutSec 5
+        $relay = $null
+        if ($pluginStatus.ok -and $pluginStatus.json -and $pluginStatus.json.ready -and
+            $modStatus.ok -and $modStatus.json -and $modStatus.json.ready) {
+            $relay = Invoke-PluginAction -Cell $Cell -Action "query_player_state" -Params @{} -TimeoutSec 10
+            if ($relay.ok -and $relay.json -and $relay.json.status -eq "success") {
+                return [ordered]@{
+                    ok = $true
+                    pluginStatus = $pluginStatus
+                    modStatus = $modStatus
+                    relay = $relay
+                }
+            }
+        }
+        $last = [ordered]@{
+            pluginStatus = $pluginStatus
+            modStatus = $modStatus
+            relay = $relay
+        }
+        Start-Sleep -Seconds 5
+    }
+    return [ordered]@{
+        ok = $false
+        pluginStatus = $last.pluginStatus
+        modStatus = $last.modStatus
+        relay = $last.relay
+    }
+}
+
 function Get-PlainMessages {
     param([object]$ChatResult)
 
@@ -424,6 +593,20 @@ function Get-PlainMessages {
         $messages = @($ChatResult.json.data.messages | ForEach-Object { [string]$_.plain })
     }
     return @($messages)
+}
+
+function Select-JsonRequestSummary {
+    param([object]$Result)
+
+    $json = if ($Result) { $Result.json } else { $null }
+    $data = if ($json) { $json.data } else { $null }
+    return [ordered]@{
+        ok = if ($Result) { $Result.ok } else { $false }
+        status = if ($json) { $json.status } else { $null }
+        message = if ($json) { $json.message } else { $null }
+        total = if ($data -and $null -ne $data.total) { $data.total } else { $null }
+        error = if ($Result -and $Result.error) { $Result.error } else { $null }
+    }
 }
 
 function Invoke-DiagnosticCommand {
@@ -450,9 +633,9 @@ function Invoke-DiagnosticCommand {
     return [ordered]@{
         command = $Command
         ok = $ok
-        commandResult = $commandResult
-        chatResult = $chatResult
-        messages = $messages
+        commandResult = Select-JsonRequestSummary -Result $commandResult
+        chatResult = Select-JsonRequestSummary -Result $chatResult
+        messageCount = $messages.Count
         missing = $missing
         forbidden = $forbidden
     }
@@ -469,10 +652,10 @@ try {
     $acquireScript = Join-Path $BlackBoxProRoot "scripts/test-cells/Acquire-TestCell.ps1"
     $releaseScript = Join-Path $BlackBoxProRoot "scripts/test-cells/Release-TestCell.ps1"
     $invokeScript = Join-Path $BlackBoxProRoot "scripts/test-cells/Invoke-TestCell.ps1"
-    $cellConfig = Read-JsonFile -Path $CellConfigPath
+    $cellConfig = Read-TestCellConfig -Path $CellConfigPath
     $cell = Get-TestCellById -Config $cellConfig -Id $CellId
 
-    $lease = Invoke-ExternalJson -ScriptPath $acquireScript -Arguments @("-CellId", $CellId, "-Owner", $Owner, "-ConfigPath", $CellConfigPath, "-ReadyOnly")
+    $lease = Invoke-ExternalJson -ScriptPath $acquireScript -Arguments @("-CellId", $CellId, "-Owner", $Owner, "-ConfigPath", $CellConfigPath, "-ReadyOnly") -TimeoutSec 60
     $Result.steps.lease = $lease.json
     $leaseOk = $lease.exitCode -eq 0 -and $lease.json -and
         $lease.json.cell -and $lease.json.cell.id -eq $CellId -and
@@ -486,7 +669,7 @@ try {
     Invoke-SchemaSmokeDatabase -DatabaseName $diagnosticDatabaseName | Out-Null
     Ensure-DiagnosticCoordinatorTables -DatabaseName $diagnosticDatabaseName
 
-    $stopBefore = Invoke-ExternalJson -ScriptPath $invokeScript -Arguments @("-Mode", "stop", "-CellId", $CellId, "-ConfigPath", $CellConfigPath)
+    $stopBefore = Invoke-ExternalJson -ScriptPath $invokeScript -Arguments @("-Mode", "stop", "-CellId", $CellId, "-ConfigPath", $CellConfigPath) -TimeoutSec 120
     $Result.steps.stopBefore = $stopBefore.json
 
     $pluginDir = Join-Path $cell.serverDir "plugins"
@@ -500,10 +683,31 @@ try {
     Copy-Item -LiteralPath $CoreJar -Destination $jarTarget -Force
     Set-LmCoreConfig -ConfigPath $configTarget -ServerId $CellId -DatabaseName $diagnosticDatabaseName -Client $mysqlClient
 
-    $ensure = Invoke-ExternalJson -ScriptPath $invokeScript -Arguments @("-Mode", "ensure", "-CellId", $CellId, "-ConfigPath", $CellConfigPath)
-    $Result.steps.ensure = $ensure.json
-    if ($ensure.exitCode -ne 0 -or -not $ensure.json -or -not $ensure.json.ok) {
-        throw "Failed to ensure test-cell $CellId."
+    $ensureOutputPath = [System.IO.Path]::GetTempFileName()
+    $ensureJob = Start-ExternalJsonJob -ScriptPath $invokeScript -Arguments @("-Mode", "ensure", "-CellId", $CellId, "-ConfigPath", $CellConfigPath) -OutputPath $ensureOutputPath
+    try {
+        if (Wait-Job -Job $ensureJob -Timeout 180) {
+            $ensure = Receive-ExternalJsonJob -Job $ensureJob
+            $Result.steps.ensure = $ensure.json
+            if ($ensure.exitCode -ne 0 -or -not $ensure.json -or -not $ensure.json.ok) {
+                throw "Failed to ensure test-cell $CellId."
+            }
+        } else {
+            $ensureError = "External script timed out after 180s: $invokeScript"
+            $probe = Wait-TestCellRelayReady -Cell $cell -TimeoutSec 120
+            Stop-Job -Job $ensureJob -ErrorAction SilentlyContinue
+            $Result.steps.ensure = [ordered]@{
+                ok = [bool]$probe.ok
+                fallbackProbe = $probe
+                timeoutError = $ensureError
+            }
+            if (-not $probe.ok) {
+                throw $ensureError
+            }
+        }
+    } finally {
+        Remove-Job -Job $ensureJob -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ensureOutputPath -Force -ErrorAction SilentlyContinue
     }
 
     $status = Invoke-DiagnosticCommand -Cell $cell -Command "lmcore status" `
@@ -531,7 +735,7 @@ try {
     $releaseScript = Join-Path $BlackBoxProRoot "scripts/test-cells/Release-TestCell.ps1"
     try {
         if ($leaseAcquired -and (Test-Path -LiteralPath $invokeScript)) {
-            $stopAfter = Invoke-ExternalJson -ScriptPath $invokeScript -Arguments @("-Mode", "stop", "-CellId", $CellId, "-ConfigPath", $CellConfigPath)
+            $stopAfter = Invoke-ExternalJson -ScriptPath $invokeScript -Arguments @("-Mode", "stop", "-CellId", $CellId, "-ConfigPath", $CellConfigPath) -TimeoutSec 120
             $Result.cleanup.cellStopped = ($stopAfter.exitCode -eq 0)
             $Result.steps.stopAfter = $stopAfter.json
         }
@@ -565,7 +769,7 @@ try {
     }
     try {
         if ($leaseAcquired -and (Test-Path -LiteralPath $releaseScript)) {
-            $release = Invoke-ExternalJson -ScriptPath $releaseScript -Arguments @("-CellId", $CellId, "-Owner", $Owner, "-ConfigPath", $CellConfigPath)
+            $release = Invoke-ExternalJson -ScriptPath $releaseScript -Arguments @("-CellId", $CellId, "-Owner", $Owner, "-ConfigPath", $CellConfigPath) -TimeoutSec 60
             $Result.cleanup.leaseReleased = ($release.exitCode -eq 0)
             $Result.steps.release = $release.json
         }

@@ -73,7 +73,7 @@ public final class DefaultCompatService implements CompatService {
         if (name == null || name.trim().isEmpty()) {
             return fallback;
         }
-        Material material = Material.matchMaterial(name.trim());
+        Material material = safeMatchMaterial(name.trim());
         if (material != null) {
             return material;
         }
@@ -222,12 +222,23 @@ public final class DefaultCompatService implements CompatService {
     }
 
     private Material matchMaterialByNames(String modernName, String legacyName, Material fallback) {
-        Material material = Material.matchMaterial(isModern() ? modernName : legacyName);
+        Material material = safeMatchMaterial(isModern() ? modernName : legacyName);
         if (material != null) {
             return material;
         }
-        material = Material.matchMaterial(isModern() ? legacyName : modernName);
+        material = safeMatchMaterial(isModern() ? legacyName : modernName);
         return material == null ? fallback : material;
+    }
+
+    private Material safeMatchMaterial(String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return Material.matchMaterial(name.trim());
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private int[] parseVersion(String version) {

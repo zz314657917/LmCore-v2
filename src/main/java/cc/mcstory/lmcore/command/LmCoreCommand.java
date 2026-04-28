@@ -2,12 +2,18 @@ package cc.mcstory.lmcore.command;
 
 import cc.mcstory.lmcore.api.AiResponse;
 import cc.mcstory.lmcore.api.AiService;
+import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExpressionContext;
+import cc.mcstory.lmcore.api.ExpressionResult;
+import cc.mcstory.lmcore.api.ExpressionService;
+import cc.mcstory.lmcore.api.ItemGiveResult;
+import cc.mcstory.lmcore.api.ItemService;
 import cc.mcstory.lmcore.api.MessageService;
 import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
@@ -15,6 +21,7 @@ import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.ReloadResult;
+import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.internal.CoreLifecycle;
@@ -52,8 +59,12 @@ public final class LmCoreCommand implements TabExecutor {
     private final ChatService chat;
     private final PlayerCurrencyService playerCurrency;
     private final EconomyService economy;
+    private final ExpressionService expressions;
+    private final RuleService rules;
+    private final ActionService actions;
     private final PlaceholderService placeholders;
     private final CompatService compat;
+    private final ItemService items;
     private final MessageService messages;
     private final SchedulerService scheduler;
     private final DiagnosticsService diagnostics;
@@ -71,8 +82,12 @@ public final class LmCoreCommand implements TabExecutor {
                          ChatService chat,
                          PlayerCurrencyService playerCurrency,
                          EconomyService economy,
+                         ExpressionService expressions,
+                         RuleService rules,
+                         ActionService actions,
                          PlaceholderService placeholders,
                          CompatService compat,
+                         ItemService items,
                          MessageService messages,
                          SchedulerService scheduler,
                          DiagnosticsService diagnostics,
@@ -89,8 +104,12 @@ public final class LmCoreCommand implements TabExecutor {
         this.chat = chat;
         this.playerCurrency = playerCurrency;
         this.economy = economy;
+        this.expressions = expressions;
+        this.rules = rules;
+        this.actions = actions;
         this.placeholders = placeholders;
         this.compat = compat;
+        this.items = items;
         this.messages = messages;
         this.scheduler = scheduler;
         this.diagnostics = diagnostics;
@@ -135,6 +154,14 @@ public final class LmCoreCommand implements TabExecutor {
             runPlayerStateCommand(sender, args);
             return true;
         }
+        if ("item".equals(sub)) {
+            runItemCommand(sender, args);
+            return true;
+        }
+        if ("runtime".equals(sub)) {
+            runRuntimeCommand(sender, args);
+            return true;
+        }
         if ("testdb".equals(sub)) {
             runDatabaseTest(sender, args);
             return true;
@@ -154,7 +181,25 @@ public final class LmCoreCommand implements TabExecutor {
             return Collections.emptyList();
         }
         if (args.length == 1) {
-            return filter(Arrays.asList("status", "deps", "reload", "cleanlogs", "playerstate", "testdb", "testai", "help"), args[0]);
+            return filter(Arrays.asList("status", "deps", "reload", "cleanlogs", "playerstate", "item", "runtime", "testdb", "testai", "help"), args[0]);
+        }
+        if (args.length == 2 && "runtime".equalsIgnoreCase(args[0])) {
+            return filter(Collections.singletonList("eval"), args[1]);
+        }
+        if (args.length == 3 && "runtime".equalsIgnoreCase(args[0]) && "eval".equalsIgnoreCase(args[1])) {
+            return filter(onlinePlayerNames(), args[2]);
+        }
+        if (args.length == 4 && "runtime".equalsIgnoreCase(args[0]) && "eval".equalsIgnoreCase(args[1])) {
+            return filter(Arrays.asList("{formula:100+level*20}", "{weight:100:10:20:10}", "{balance:vault}"), args[3]);
+        }
+        if (args.length == 2 && "item".equalsIgnoreCase(args[0])) {
+            return filter(Collections.singletonList("give"), args[1]);
+        }
+        if (args.length == 3 && "item".equalsIgnoreCase(args[0]) && "give".equalsIgnoreCase(args[1])) {
+            return filter(onlinePlayerNames(), args[2]);
+        }
+        if (args.length == 4 && "item".equalsIgnoreCase(args[0]) && "give".equalsIgnoreCase(args[1])) {
+            return filter(Arrays.asList("mm-", "ni-"), args[3]);
         }
         if (args.length == 2 && "playerstate".equalsIgnoreCase(args[0])) {
             return filter(Arrays.asList("status", "transfers", "reaper", "schema"), args[1]);
@@ -179,6 +224,8 @@ public final class LmCoreCommand implements TabExecutor {
         messages.send(sender, "&7/lmcore reload &f- 重载配置");
         messages.send(sender, "&7/lmcore cleanlogs &f- 立即清理过期日志");
         messages.send(sender, "&7/lmcore playerstate status <玩家|UUID> &f- 查看玩家状态诊断");
+        messages.send(sender, "&7/lmcore item give <玩家> <mm-|ni-表达式> &f- 发放外部物品库物品");
+        messages.send(sender, "&7/lmcore runtime eval <玩家> <表达式> &f- 只读计算 runtime 表达式");
         messages.send(sender, "&7/lmcore playerstate transfers <玩家|UUID> [数量] &f- 查看玩家 transfer intent");
         messages.send(sender, "&7/lmcore playerstate reaper run &f- 手动标记过期 transfer intent");
         messages.send(sender, "&7/lmcore testdb [profile] &f- 测试默认库或指定库");
@@ -236,6 +283,14 @@ public final class LmCoreCommand implements TabExecutor {
                 "Economy",
                 "统一经济入口与可用提供者",
                 Arrays.asList("详细状态: " + economy.statusMessage())));
+        sections.add(LmCoreStatusFormatter.section(
+                "Runtime",
+                "只读表达式、规则判断与显式动作执行边界",
+                Arrays.asList(
+                        "表达式: " + expressions.statusMessage(),
+                        "规则: " + rules.statusMessage(),
+                        "动作: " + actions.statusMessage()
+                )));
         sections.add(LmCoreStatusFormatter.section(
                 "PlaceholderAPI",
                 "占位符解析能力是否可用",
@@ -295,6 +350,80 @@ public final class LmCoreCommand implements TabExecutor {
             return;
         }
         messages.sendPrefixed(sender, "&7已开始清理 logs 目录中的过期日志...");
+    }
+
+    private void runItemCommand(CommandSender sender, String[] args) {
+        if (args.length < 2 || !"give".equalsIgnoreCase(args[1])) {
+            sendItemHelp(sender);
+            return;
+        }
+        if (args.length < 4) {
+            messages.sendPrefixed(sender, "&e用法: /lmcore item give <玩家> <mm-|ni-表达式>");
+            return;
+        }
+        Player target = resolveOnlinePlayer(sender, args[2]);
+        if (target == null) {
+            messages.sendPrefixed(sender, "&c找不到在线玩家: " + args[2]);
+            return;
+        }
+        String expression = joinArgs(args, 3);
+        ItemGiveResult result = items.giveLibraryItem(target, expression);
+        if (!result.isSuccess()) {
+            messages.sendPrefixed(sender, "&c物品发放失败: " + result.getMessage());
+            messages.send(sender, "&7- &fprovider=" + result.getProvider().key()
+                    + ", expression=" + result.getExpression());
+            return;
+        }
+        messages.sendPrefixed(sender, "&a物品发放完成: provider=" + result.getProvider().key()
+                + ", id=" + result.getId()
+                + ", amount=" + result.getRequestedAmount()
+                + ", given=" + result.getGivenAmount()
+                + ", dropped=" + result.getDroppedAmount());
+    }
+
+    private void sendItemHelp(CommandSender sender) {
+        messages.send(sender, "&bLmCore 物品库命令:");
+        messages.send(sender, "&7/lmcore item give <玩家> mm-SkeletonKingSword*2");
+        messages.send(sender, "&7/lmcore item give <玩家> mm-SkeletonKingSword*{ri:1:4}");
+        messages.send(sender, "&7/lmcore item give <玩家> ni-物品ID::{\"key\":\"value\"}*2");
+    }
+
+    private void runRuntimeCommand(CommandSender sender, String[] args) {
+        if (args.length < 2 || !"eval".equalsIgnoreCase(args[1])) {
+            sendRuntimeHelp(sender);
+            return;
+        }
+        if (args.length < 4) {
+            messages.sendPrefixed(sender, "&e用法: /lmcore runtime eval <玩家> <表达式>");
+            return;
+        }
+        Player target = resolveOnlinePlayer(sender, args[2]);
+        if (target == null) {
+            messages.sendPrefixed(sender, "&c找不到在线玩家: " + args[2]);
+            return;
+        }
+        String expression = joinArgs(args, 3);
+        ExpressionContext context = ExpressionContext.builder()
+                .player(target)
+                .value("level", target.getLevel())
+                .build();
+        ExpressionResult result = expressions.evaluate(context, expression);
+        if (!result.isSuccess()) {
+            messages.sendPrefixed(sender, "&c表达式计算失败: " + result.getMessage());
+            messages.send(sender, "&7- &foriginal=" + result.getOriginalInput());
+            return;
+        }
+        messages.sendPrefixed(sender, "&a表达式计算完成。");
+        messages.send(sender, "&7- &foriginal=" + result.getOriginalInput());
+        messages.send(sender, "&7- &fvalue=" + result.getValue());
+    }
+
+    private void sendRuntimeHelp(CommandSender sender) {
+        messages.send(sender, "&bLmCore Runtime 命令:");
+        messages.send(sender, "&7/lmcore runtime eval <玩家> {formula:100+level*20}");
+        messages.send(sender, "&7/lmcore runtime eval <玩家> {weight:100:10:20:10}");
+        messages.send(sender, "&7/lmcore runtime eval <玩家> {balance:vault}");
+        messages.send(sender, "&8Runtime 命令只做只读计算，不执行扣款、发奖或命令。");
     }
 
     private void runPlayerStateCommand(final CommandSender sender, String[] args) {
@@ -496,6 +625,34 @@ public final class LmCoreCommand implements TabExecutor {
         return builder.toString();
     }
 
+    private Player resolveOnlinePlayer(CommandSender sender, String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        String target = value.trim();
+        if (sender instanceof Player) {
+            Player player = (Player) sender;
+            if (target.equalsIgnoreCase(player.getName()) || target.equalsIgnoreCase(player.getUniqueId().toString())) {
+                return player;
+            }
+        }
+        try {
+            Player exact = Bukkit.getPlayerExact(target);
+            if (exact != null) {
+                return exact;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            UUID uuid = UUID.fromString(target);
+            return Bukkit.getPlayer(uuid);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
+
     private UUID resolvePlayerId(String value) {
         if (value == null || value.trim().isEmpty()) {
             return null;
@@ -504,8 +661,12 @@ public final class LmCoreCommand implements TabExecutor {
             return UUID.fromString(value.trim());
         } catch (IllegalArgumentException ignored) {
         }
-        Player player = Bukkit.getPlayerExact(value.trim());
-        return player == null ? null : player.getUniqueId();
+        try {
+            Player player = Bukkit.getPlayerExact(value.trim());
+            return player == null ? null : player.getUniqueId();
+        } catch (RuntimeException exception) {
+            return null;
+        }
     }
 
     private int parsePositiveInt(String value, int fallback) {

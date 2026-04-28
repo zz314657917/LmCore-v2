@@ -1,16 +1,19 @@
 package cc.mcstory.lmcore.internal.diagnostics;
 
 import cc.mcstory.lmcore.api.AiService;
+import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
+import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.internal.DatabaseStatusFormatter;
 import com.google.gson.Gson;
@@ -34,6 +37,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
     private final PlaceholderService placeholders;
     private final PlayerCurrencyService playerCurrency;
     private final EconomyService economy;
+    private final ExpressionService expressions;
+    private final RuleService rules;
+    private final ActionService actions;
     private final AiService ai;
     private final ChatService chat;
     private final CompatService compat;
@@ -47,6 +53,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
                                      PlaceholderService placeholders,
                                      PlayerCurrencyService playerCurrency,
                                      EconomyService economy,
+                                     ExpressionService expressions,
+                                     RuleService rules,
+                                     ActionService actions,
                                      AiService ai,
                                      ChatService chat,
                                      CompatService compat) {
@@ -59,6 +68,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
         this.placeholders = placeholders;
         this.playerCurrency = playerCurrency;
         this.economy = economy;
+        this.expressions = expressions;
+        this.rules = rules;
+        this.actions = actions;
         this.ai = ai;
         this.chat = chat;
         this.compat = compat;
@@ -103,7 +115,18 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
         lines.add("PlayerPoints plugin: " + (playerPoints == null ? "missing" : playerPoints.getDescription().getVersion()));
         lines.add("PlayerPoints API: " + visible("org.black_ixx.playerpoints.PlayerPointsAPI"));
 
+        Plugin mythicMobs = Bukkit.getPluginManager().getPlugin("MythicMobs");
+        lines.add("MythicMobs plugin: " + (mythicMobs == null ? "missing" : mythicMobs.getDescription().getVersion()));
+        lines.add("MythicMobs item API: " + visibleFromPlugin(mythicMobs, "io.lumine.xikage.mythicmobs.MythicMobs"));
+
+        Plugin neigeItems = Bukkit.getPluginManager().getPlugin("NeigeItems");
+        lines.add("NeigeItems plugin: " + (neigeItems == null ? "missing" : neigeItems.getDescription().getVersion()));
+        lines.add("NeigeItems item API: " + visibleFromPlugin(neigeItems, "pers.neige.neigeitems.manager.ItemManager"));
+
         lines.add("Economy service: " + economy.statusMessage());
+        lines.add("Runtime expressions: " + expressions.statusMessage());
+        lines.add("Runtime rules: " + rules.statusMessage());
+        lines.add("Runtime actions: " + actions.statusMessage());
         lines.addAll(DatabaseStatusFormatter.lines(databases));
         lines.add("AI: " + ai.statusMessage());
         lines.add("Chat: " + chat.statusMessage());
@@ -118,6 +141,7 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
                 + ", chat=" + chat.statusMessage()
                 + ", player-currency=" + playerCurrency.statusMessage()
                 + ", economy=" + economy.statusMessage()
+                + ", runtime=" + expressions.statusMessage()
                 + ", placeholder=" + placeholders.statusMessage()
                 + ", compat=" + compat.statusMessage()
                 + ", player-directory=" + playerDirectory.statusMessage()
@@ -132,6 +156,20 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
             return "visible, source=" + sourceOf(type);
         } catch (ClassNotFoundException e) {
             return "missing";
+        }
+    }
+
+    private String visibleFromPlugin(Plugin owner, String className) {
+        if (owner == null || !owner.isEnabled()) {
+            return "missing";
+        }
+        try {
+            Class<?> type = Class.forName(className, false, owner.getClass().getClassLoader());
+            return "visible, source=" + sourceOf(type);
+        } catch (ClassNotFoundException e) {
+            return "missing";
+        } catch (LinkageError error) {
+            return "incompatible: " + error.getClass().getSimpleName();
         }
     }
 

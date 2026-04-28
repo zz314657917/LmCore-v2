@@ -2,7 +2,7 @@
 title: Start Here
 type: index
 repo: LmCore-v2
-last_verified: 2026-04-26
+last_verified: 2026-04-27
 ---
 
 # 一句话说明

@@ -1,6 +1,7 @@
 package cc.mcstory.lmcore.internal;
 
 import cc.mcstory.lmcore.api.AiService;
+import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.ConfigService;
@@ -8,6 +9,7 @@ import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.FormatService;
 import cc.mcstory.lmcore.api.ItemService;
 import cc.mcstory.lmcore.api.JsonService;
@@ -19,6 +21,7 @@ import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.ReloadResult;
+import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.internal.ai.DefaultAiService;
@@ -42,6 +45,9 @@ import cc.mcstory.lmcore.internal.playercurrency.DefaultPlayerCurrencyService;
 import cc.mcstory.lmcore.internal.playerdirectory.DefaultPlayerDirectoryService;
 import cc.mcstory.lmcore.internal.logs.DefaultLogCleanupService;
 import cc.mcstory.lmcore.internal.redis.DefaultRedisEventService;
+import cc.mcstory.lmcore.internal.runtime.DefaultActionService;
+import cc.mcstory.lmcore.internal.runtime.DefaultExpressionService;
+import cc.mcstory.lmcore.internal.runtime.DefaultRuleService;
 import cc.mcstory.lmcore.internal.scheduler.DefaultSchedulerService;
 import cc.mcstory.lmcore.internal.server.DefaultServerIdentityService;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -74,6 +80,9 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
     private final DefaultPlayerStateSyncService playerStates;
     private final PlayerStateTransferBarrierListener playerStateTransferBarrier;
     private final DefaultLogCleanupService logCleanup;
+    private final DefaultExpressionService expressions;
+    private final DefaultRuleService rules;
+    private final DefaultActionService actions;
     private volatile long playerStateDisconnectReleaseTimeoutMillis = 5000L;
 
     public LmCoreServiceImpl(JavaPlugin plugin) {
@@ -85,10 +94,13 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         this.ai = new DefaultAiService(plugin, json, scheduler);
         this.chat = new DefaultChatService(plugin);
         this.compat = new DefaultCompatService(messages);
-        this.items = new DefaultItemService(compat);
+        this.items = new DefaultItemService(plugin, compat);
         this.placeholders = new DefaultPlaceholderService();
         this.playerCurrency = new DefaultPlayerCurrencyService(plugin);
         this.economy = new DefaultEconomyService(plugin, playerCurrency);
+        this.expressions = new DefaultExpressionService(economy, placeholders);
+        this.rules = new DefaultRuleService(expressions);
+        this.actions = new DefaultActionService(expressions, economy, items, plugin.getLogger(), true);
         this.format = new DefaultFormatService();
         this.pagination = new DefaultPaginationService();
         this.configs = new DefaultConfigService();
@@ -108,6 +120,9 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
                 placeholders,
                 playerCurrency,
                 economy,
+                expressions,
+                rules,
+                actions,
                 ai,
                 chat,
                 compat
@@ -168,6 +183,18 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
     public EconomyService economy() {
         return economy;
+    }
+
+    public ExpressionService expressions() {
+        return expressions;
+    }
+
+    public RuleService rules() {
+        return rules;
+    }
+
+    public ActionService actions() {
+        return actions;
     }
 
     public PlaceholderService placeholders() {
@@ -271,6 +298,12 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
         economy.reload(config);
         result.add("economy: " + economy.statusMessage());
+
+        expressions.reload(config);
+        actions.configure(config.getBoolean("runtime.actions.log-failure", true));
+        result.add("runtime: expressions=" + expressions.statusMessage()
+                + ", rules=" + rules.statusMessage()
+                + ", actions=" + actions.statusMessage());
 
         logCleanup.reload(config);
         result.add("log-cleanup: " + logCleanup.statusMessage());

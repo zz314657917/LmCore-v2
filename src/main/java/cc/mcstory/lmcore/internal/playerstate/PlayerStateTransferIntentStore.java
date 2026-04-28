@@ -354,7 +354,8 @@ final class PlayerStateTransferIntentStore {
 
     private static Set<String> primaryKeyColumns(Statement statement, String tableName) throws SQLException {
         Set<String> columns = new HashSet<String>();
-        try (ResultSet resultSet = statement.getConnection().getMetaData().getPrimaryKeys(null, null, tableName)) {
+        String catalog = statement.getConnection().getCatalog();
+        try (ResultSet resultSet = statement.getConnection().getMetaData().getPrimaryKeys(catalog, null, tableName)) {
             while (resultSet.next()) {
                 String column = resultSet.getString("COLUMN_NAME");
                 if (column != null) {

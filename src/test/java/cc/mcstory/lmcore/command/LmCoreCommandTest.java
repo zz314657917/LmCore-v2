@@ -1,12 +1,19 @@
 package cc.mcstory.lmcore.command;
 
 import cc.mcstory.lmcore.api.AiService;
+import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExpressionContext;
+import cc.mcstory.lmcore.api.ExpressionResult;
+import cc.mcstory.lmcore.api.ExpressionService;
+import cc.mcstory.lmcore.api.ItemGiveResult;
+import cc.mcstory.lmcore.api.ItemLibraryProvider;
+import cc.mcstory.lmcore.api.ItemService;
 import cc.mcstory.lmcore.api.MessageService;
 import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerCurrencyService;
@@ -16,8 +23,10 @@ import cc.mcstory.lmcore.api.PlayerStateStore;
 import cc.mcstory.lmcore.api.PlayerStateSyncOptions;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
+import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
+import cc.mcstory.lmcore.api.ValueProvider;
 import cc.mcstory.lmcore.internal.CoreLifecycle;
 import cc.mcstory.lmcore.internal.playerstate.PlayerStateTransferBarrierStatus;
 import org.bukkit.command.CommandSender;
@@ -35,6 +44,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public final class LmCoreCommandTest {
@@ -135,6 +145,146 @@ public final class LmCoreCommandTest {
         assertTrue(completions.contains("status"));
     }
 
+    @Test
+    public void itemGiveCommandUsesJoinedExpressionAndReportsResult() {
+        CapturingMessages messages = new CapturingMessages();
+        TestItemService items = new TestItemService(ItemGiveResult.success(
+                ItemLibraryProvider.MYTHIC_MOBS,
+                "SkeletonKingSword",
+                "mm-SkeletonKingSword *2",
+                2,
+                1,
+                1,
+                "ok"
+        ));
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ), null, items);
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "item",
+                "give",
+                "Tester",
+                "mm-SkeletonKingSword",
+                "*2"
+        });
+
+        String output = messages.lines.toString();
+        assertTrue(output.contains("SkeletonKingSword"));
+        assertTrue(output.contains("2"));
+        assertEquals("mm-SkeletonKingSword *2", items.expression);
+    }
+
+    @Test
+    public void itemGiveCommandReportsFailure() {
+        CapturingMessages messages = new CapturingMessages();
+        TestItemService items = new TestItemService(ItemGiveResult.failure(
+                ItemLibraryProvider.MYTHIC_MOBS,
+                "",
+                "mm-missing",
+                0,
+                "物品不存在"
+        ));
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ), null, items);
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "item",
+                "give",
+                "Tester",
+                "mm-missing"
+        });
+
+        assertTrue(messages.lines.toString().contains("物品不存在"));
+    }
+
+    @Test
+    public void itemGiveCommandReportsUsageWhenExpressionMissing() {
+        CapturingMessages messages = new CapturingMessages();
+        TestItemService items = new TestItemService(ItemGiveResult.success(
+                ItemLibraryProvider.MYTHIC_MOBS,
+                "SkeletonKingSword",
+                "mm-SkeletonKingSword",
+                1,
+                1,
+                0,
+                "ok"
+        ));
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ), null, items);
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "item",
+                "give",
+                "Tester"
+        });
+
+        assertTrue(messages.lines.toString().contains("用法: /lmcore item give"));
+        assertEquals(null, items.expression);
+    }
+
+    @Test
+    public void itemGiveCommandReportsMissingOnlinePlayer() {
+        CapturingMessages messages = new CapturingMessages();
+        TestItemService items = new TestItemService(ItemGiveResult.success(
+                ItemLibraryProvider.MYTHIC_MOBS,
+                "SkeletonKingSword",
+                "mm-SkeletonKingSword",
+                1,
+                1,
+                0,
+                "ok"
+        ));
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ), null, items);
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "item",
+                "give",
+                "MissingPlayer",
+                "mm-SkeletonKingSword"
+        });
+
+        assertTrue(messages.lines.toString().contains("找不到在线玩家: MissingPlayer"));
+        assertEquals(null, items.expression);
+    }
+
+    @Test
+    public void runtimeEvalCommandIsReadOnlyAndReportsValue() {
+        CapturingMessages messages = new CapturingMessages();
+        TestExpressionService expressions = new TestExpressionService(ExpressionResult.success("{formula:100 + 60}", "160"));
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ), null, stub(ItemService.class), expressions);
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "runtime",
+                "eval",
+                "Tester",
+                "{formula:100",
+                "+",
+                "60}"
+        });
+
+        assertEquals("{formula:100 + 60}", expressions.expression);
+        assertEquals(PLAYER_ID, expressions.context.getPlayerId());
+        assertTrue(messages.lines.toString().contains("表达式计算完成"));
+        assertTrue(messages.lines.toString().contains("value=160"));
+    }
+
     private LmCoreCommand command(MessageService messages, PlayerStateSyncService playerStates) {
         return command(messages, playerStates, null);
     }
@@ -142,6 +292,21 @@ public final class LmCoreCommandTest {
     private LmCoreCommand command(MessageService messages,
                                   PlayerStateSyncService playerStates,
                                   PlayerStateTransferBarrierStatus barrierStatus) {
+        return command(messages, playerStates, barrierStatus, stub(ItemService.class));
+    }
+
+    private LmCoreCommand command(MessageService messages,
+                                  PlayerStateSyncService playerStates,
+                                  PlayerStateTransferBarrierStatus barrierStatus,
+                                  ItemService items) {
+        return command(messages, playerStates, barrierStatus, items, stub(ExpressionService.class));
+    }
+
+    private LmCoreCommand command(MessageService messages,
+                                  PlayerStateSyncService playerStates,
+                                  PlayerStateTransferBarrierStatus barrierStatus,
+                                  ItemService items,
+                                  ExpressionService expressions) {
         return new LmCoreCommand(
                 null,
                 stub(CoreLifecycle.class),
@@ -155,8 +320,12 @@ public final class LmCoreCommandTest {
                 stub(ChatService.class),
                 stub(PlayerCurrencyService.class),
                 stub(EconomyService.class),
+                expressions,
+                stub(RuleService.class),
+                stub(ActionService.class),
                 stub(PlaceholderService.class),
                 stub(CompatService.class),
+                items,
                 messages,
                 new ImmediateScheduler(),
                 stub(DiagnosticsService.class),
@@ -167,7 +336,7 @@ public final class LmCoreCommandTest {
     private static CommandSender sender(final boolean allowed) {
         return (CommandSender) Proxy.newProxyInstance(
                 LmCoreCommandTest.class.getClassLoader(),
-                new Class<?>[]{CommandSender.class},
+                new Class<?>[]{CommandSender.class, Player.class},
                 new InvocationHandler() {
                     @Override
                     public Object invoke(Object proxy, Method method, Object[] args) {
@@ -176,6 +345,9 @@ public final class LmCoreCommandTest {
                         }
                         if ("getName".equals(method.getName())) {
                             return "Tester";
+                        }
+                        if ("getUniqueId".equals(method.getName())) {
+                            return PLAYER_ID;
                         }
                         Class<?> returnType = method.getReturnType();
                         if (returnType == boolean.class) {
@@ -257,6 +429,56 @@ public final class LmCoreCommandTest {
         public void sendPage(CommandSender sender, String title, List<String> lines, int page, int pageSize, String commandPrefix) {
             this.lines.add(title);
             this.lines.addAll(lines);
+        }
+    }
+
+    private static final class TestItemService implements ItemService {
+        private final ItemGiveResult result;
+        private String expression;
+
+        private TestItemService(ItemGiveResult result) {
+            this.result = result;
+        }
+
+        @Override
+        public cc.mcstory.lmcore.api.CoreItemBuilder builder(org.bukkit.Material material) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public cc.mcstory.lmcore.api.CoreItemBuilder builder(org.bukkit.Material material, int amount) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public cc.mcstory.lmcore.api.CoreItemBuilder builder(org.bukkit.Material material, int amount, short durability) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public cc.mcstory.lmcore.api.CoreItemBuilder builder(org.bukkit.inventory.ItemStack itemStack) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public org.bukkit.inventory.ItemStack emptySlot() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public org.bukkit.inventory.ItemStack playerHead(String playerName, String displayName, List<String> lore) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public org.bukkit.inventory.ItemStack playerHead(UUID uuid, String displayName, List<String> lore) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ItemGiveResult giveLibraryItem(Player player, String expression) {
+            this.expression = expression;
+            return result;
         }
     }
 
@@ -363,6 +585,44 @@ public final class LmCoreCommandTest {
         @Override
         public List<String> statusLines() {
             return lines;
+        }
+    }
+
+    private static final class TestExpressionService implements ExpressionService {
+        private final ExpressionResult result;
+        private ExpressionContext context;
+        private String expression;
+
+        private TestExpressionService(ExpressionResult result) {
+            this.result = result;
+        }
+
+        @Override
+        public ExpressionResult evaluate(ExpressionContext context, String expression) {
+            this.context = context;
+            this.expression = expression;
+            return result;
+        }
+
+        @Override
+        public ExpressionResult render(ExpressionContext context, String text) {
+            this.context = context;
+            this.expression = text;
+            return result;
+        }
+
+        @Override
+        public void registerProvider(ValueProvider provider) {
+        }
+
+        @Override
+        public boolean unregisterProvider(String name) {
+            return false;
+        }
+
+        @Override
+        public String statusMessage() {
+            return "test";
         }
     }
 }

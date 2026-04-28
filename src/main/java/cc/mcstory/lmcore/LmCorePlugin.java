@@ -1,6 +1,7 @@
 package cc.mcstory.lmcore;
 
 import cc.mcstory.lmcore.api.AiService;
+import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.ConfigService;
@@ -8,6 +9,7 @@ import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.FormatService;
 import cc.mcstory.lmcore.api.ItemService;
 import cc.mcstory.lmcore.api.JsonService;
@@ -19,6 +21,7 @@ import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.ReloadResult;
+import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.command.LmCoreCommand;
@@ -57,6 +60,9 @@ public final class LmCorePlugin extends JavaPlugin {
         registerService(ChatService.class, service.chat());
         registerService(PlayerCurrencyService.class, service.playerCurrency());
         registerService(EconomyService.class, service.economy());
+        registerService(ExpressionService.class, service.expressions());
+        registerService(RuleService.class, service.rules());
+        registerService(ActionService.class, service.actions());
         registerService(PlaceholderService.class, service.placeholders());
         registerService(CompatService.class, service.compat());
         registerService(ItemService.class, service.items());
@@ -96,8 +102,12 @@ public final class LmCorePlugin extends JavaPlugin {
                     service.chat(),
                     service.playerCurrency(),
                     service.economy(),
+                    service.expressions(),
+                    service.rules(),
+                    service.actions(),
                     service.placeholders(),
                     service.compat(),
+                    service.items(),
                     service.messages(),
                     service.scheduler(),
                     service.diagnostics(),
@@ -124,7 +134,7 @@ public final class LmCorePlugin extends JavaPlugin {
         }
 
         if (placeholderExpansion != null) {
-            placeholderExpansion.unregister();
+            placeholderExpansion.unregisterCompat();
             placeholderExpansion = null;
         }
 
@@ -137,6 +147,9 @@ public final class LmCorePlugin extends JavaPlugin {
         unregisterService(ItemService.class, service.items());
         unregisterService(CompatService.class, service.compat());
         unregisterService(PlaceholderService.class, service.placeholders());
+        unregisterService(ActionService.class, service.actions());
+        unregisterService(RuleService.class, service.rules());
+        unregisterService(ExpressionService.class, service.expressions());
         unregisterService(EconomyService.class, service.economy());
         unregisterService(PlayerCurrencyService.class, service.playerCurrency());
         unregisterService(ChatService.class, service.chat());

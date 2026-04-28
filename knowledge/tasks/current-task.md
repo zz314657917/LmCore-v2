@@ -1,125 +1,109 @@
 ---
 title: Current Task
 type: task
-status: phase12-release-smoke-wrapper-passed
-last_verified: 2026-04-27
+status: lmcore-v2-foundation-adapters-verified
+last_verified: 2026-04-28
 ---
+
+# 背景
+
+`LmCore-v2` 是从 `F:/mcplugins/LmCore` 拆出的 PlayerState V2 独立验证仓库。V2 已完成 lease epoch、transfer intent、source prepare、target consume、Waterfall intent mode、reaper、schema 诊断和统一 release smoke。
 
 # 当前目标
 
-`LmCore-v2` 是从 `F:/mcplugins/LmCore` 当前工作区拆出的独立 V2 仓库。后续玩家状态跨服一致性重构只在本仓库继续，不再在 V1 仓库内追加 V2 改动。
+PlayerState V2 已从单服业务试点推进到真实多服业务专项，并已补上同一玩家、同一 source/target 中两个业务 handle 并存的 BC smoke。当前多服矩阵已经覆盖：
 
-# V2 设计方向
+- `LmWiki`：图鉴进度跨服 transfer / READY 恢复。
+- `LMMasterLoot`：source 抽奖、claimed 原子占位、target 转服后二次尝试不超发。
+- `SkinWardrobe`：source 装备时装与变体、target 转服后玩家态 READY、业务 debug 可见装备状态、SQL 装备行保持一致。
+- 多 handle 并存：同一玩家 `zzzderk` 在 `cell-02 -> cell-03` 同时启用 `LMMasterLoot/masterloot-player-state` 与 `LmSkinWardrobe/skin-wardrobe-player-data`，验证 transfer、READY、dirty 和数据库证据互不干扰。
+- `LMMasterLoot` 双服 claimed 并发：source 玩家 `zzzderk` 与 target 玩家 `zzztarget` 分别在 `cell-02` / `cell-03` 近同时点击同一个 `global-limit: 1` 奖励，最终 `claimed_count=1`、`win_records_summary=1`、两个玩家抽奖次数合计为 `1`。
 
-- 保留 V1 已修复基线：duplicate SQL 区分、load 后 session 校验、reload 换库建表、主线程 fail-fast、HMAC 转服请求、Waterfall ack 来源校验、release timeout deadline、多 worker 与 SQL query timeout。
-- V2 主目标是把跨服交接从“源服 release 后代理放行”升级为“source prepare + DB transfer intent + target fencing 接管”。
-- 不使用 MySQL 长事务锁或 `GET_LOCK` 作为主方案；继续采用短事务、逻辑租约和乐观校验。
-- Redis 继续作为通知/加速层，数据库中的 session、revision、transfer intent 才是事实源。
+同时，本轮新增 `LmCore` runtime 规则计算与显式动作执行边界，作为下游插件共享的只读表达式、条件判断、经济/物品动作执行基础设施。
 
-# 实施顺序
+# 本次已完成
 
-1. Phase 1：为 `lmcore_player_state_session` 引入 `lease_epoch`，所有 save/touch/release/load 确认都带 epoch fencing。
-2. Phase 2：新增 `lmcore_player_state_transfer` intent 表，记录 transfer 生命周期。
-3. Phase 3：Bukkit source 侧新增 prepare transfer，dirty 保存成功后标记 `TRANSFER_READY`，不提前删除 session。
-4. Phase 4：target load 消费 transfer intent，原子递增 `lease_epoch` 并接管 session。
-5. Phase 5：Waterfall/Bukkit plugin message 协议升级到 intent mode，保留 HMAC 和 source sender 校验。
-6. Phase 6：补 transfer reaper、诊断输出、配置项和 BC smoke 验证。
+- 新增 `ExpressionService` / `RuleService` / `ActionService` 公共 API：表达式和规则只读，动作必须由业务插件显式执行。
+- 新增 `internal/runtime` 默认实现：支持 `formula`、`min/max`、`randomInt/randomDouble`、`weight`、`date/timestamp`、`papi`、`permission`、`balance`、`has`。
+- `ExpressionResult` 保留外部调用的原始表达式；`ActionService.validate` 不产生副作用；`execute` 会在校验通过后执行经济/物品动作，并按最终解析出的经济金额再次校验正数和余额，后续步骤失败时对已完成的经济扣款做 best-effort 退款。
+- `/lmcore runtime eval <玩家> <表达式>` 已作为只读诊断入口接入；`/lmcore status` 和 diagnostics 会输出 runtime 状态。
+- `README.md`、`src/main/resources/config.yml`、`knowledge/05-current-focus.md` 已同步“表达式无副作用、动作显式执行”的边界。
+- 新增 `scripts/Invoke-PlayerStateV2LmWikiBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2LmWikiBcHook.ps1`，把 `LmWiki` 作为首个真实业务多服 smoke 场景。
+- 扩展 `F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/Run-TestCellBcSmoke.ps1`：支持 before/after transfer hook、外部 prepare/restore 复用，以及 helper jar 清理等待/重试。
+- `LMMasterLoot` 仓库新增并跑通 `Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1` / hook：`cell-04 -> cell-03`，source 抽中 `BC_LIMITED_REWARD`，target 可见 `draw_count=1`，二次尝试后 `claimed_count=1`。
+- `SkinWardrobe` 仓库新增并跑通 `Invoke-PlayerStateV2SkinWardrobeBcSmoke.ps1` / hook：`cell-04 -> cell-03`，source `/sw give` + `/sw selectvariant ... black` 后转服，target `/sw debug` 与 PlayerState 诊断均通过，SQL 证据为 `lmsw_player_equipped / E5B8BDE5AD90 / test_hat_20260101_variant / black`。
+- `LmCore-v2` 新增 `scripts/Invoke-PlayerStateV2MultiHandleBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2MultiHandleBcHook.ps1`，把 `LMMasterLoot` 与 `SkinWardrobe` 放进同一个 BC/test-cell 场景验证。
+- 多 handle smoke 已通过 `cell-02 -> cell-03`：source 侧 `registered-handles=2, ready=2`，target 侧经 `/sw debug` 与 `/lmml count` 触发业务加载后两个 handle 均为 `local=READY, dirty=false`，transfer history 中两个 plugin/state key 均为 `state=COMMITTED`。
+- 修复 `DefaultPlayerStateSyncService` 的保存契约缺陷：`saveNow()` / `prepareTransferNow()` 在保存过程中如果业务再次 `setSnapshot()`，提交旧 snapshot 后不再无条件清掉 dirty，而是按 `entry.snapshot != snapshot` 保留下一次保存需求。
+- `LMMasterLoot` concurrent claimed smoke 已通过真实双服双玩家近同时点击；该专项同时验证了 LmCore PlayerState 在并发抽奖、target release 与 source transfer 后没有吞掉 dirty。
+- 支持 `LmSquad` 1.20.1 / Arclight smoke 时，修复 `DefaultCompatService` 对 `Material.matchMaterial(...)` 的空值/旧材质名兼容：Arclight 1.20.1 对旧材质名可能直接抛 NPE，现在会安全回退到 fallback。
 
-# 当前状态
+# 已确认事实
 
-Phase 1 `lease_epoch` fencing、Phase 2 `transfer intent` 表和内部 JDBC store、Phase 3 source prepare、Phase 4 target consume、Phase 5 bridge intent mode 都已实现并通过测试。Phase 6 的 transfer reaper、状态诊断、配置项和 smoke 脚本文案已编码完成，真实 BC smoke 和 MySQL 旧表 DDL 迁移验证均已通过。Phase 7 的 `/lmcore status` 已补“玩家状态转服屏障”章节，能显示 barrier 详细状态和 shared-secret / disabled / inactive 风险。Phase 8 已扩展 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的 scenario 与 JSON 输出，当前已覆盖 `success`、`source-timeout`、`target-wrong-server`、`source-crash-after-ready`、`multi-handle`。Phase 9 已接入基础 schema 护栏：`player-state.schema-auto-migrate` 默认开启，关闭后只读校验并 fail-fast，`/lmcore playerstate schema` 可输出三张协调表的列和主键状态；`scripts/Test-PlayerStateMySqlSchema.ps1` 可真实验证 MySQL 旧 transfer 表主键迁移并自动清理临时库。Phase 10 已补下游玩家状态 V2 接入合同 `knowledge/09-player-state-integration-contract.md`。Phase 11 已补发布与灰度清单 `knowledge/10-player-state-v2-rollout-checklist.md`。Phase 12 已新增统一发布 smoke 入口 `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1` 与回归测试 `scripts/Test-PlayerStateV2ReleaseSmoke.ps1`，可一条命令聚合 schema、BC success、BC source-timeout 与 diagnostics。Phase 1 实施计划保留在：
+- 本阶段继续 Maven，不迁 Gradle。
+- 本次新增 runtime public API；PlayerState V2 public API 未改。
+- BC / Forge / 1.12.2 连接动作继续使用 `localhost:25645`。
+- 多服 smoke 均复用 BlackBoxPro BC/test-cell 基础设施，不手写平行启动系统。
+- hook 输出需要保持 ASCII/摘要化；中文断言值不能进入跨脚本 JSON，否则 Windows 编码边界会破坏父脚本 JSON 解析。
+- 多 handle 场景只在 smoke 临时 cell 配置里把 transfer barrier 超时提高到 `30000ms`；仓库默认配置不变。原因是两个业务插件同时写入和转服时，`5000ms` 容易误伤 target 首次加载。
+- `SkinWardrobe` 当前没有 PlayerJoin 自动 ensure；target 侧需要先用 `/sw debug` 触发业务加载，再做双 handle READY 断言。这是业务接入行为观察点，不是 `LmCore-v2` public API 变更。
+- `LmCore-v2 mvn package` 曾在全量测试中命中一次 `releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 时序失败；单测复现和随后全量 `mvn package` 均通过，当前先记录为测试时序抖动观察点。
+- `DefaultPlayerStateSyncServiceTest.snapshotUpdateDuringInFlightSaveIsPersistedByNextSave` 已覆盖保存中再次更新 snapshot 的 dirty 保留场景。
+- 2026-04-28 已按顺序复核 `LmAiSupport`、`LmAuditWatch`、`LmPlayerTalent`、`Lmshop`、`LmWeChat`、`xchat`：这些插件即使有数据库或持久化需求，也不应为了“有数据库”强行接入 PlayerState V2。PlayerState V2 只接“玩家个人可变状态 + 跨服会话一致性”，审计流水、订单/限购、聊天/好友、知识库、token、presence 和目录投影继续以业务数据库、Redis 或现有服务为真相源。
+- 2026-04-28 基础能力优先接入计划已按顺序收口：`LmAiSupport`、`LmAuditWatch`、`Lmshop` 继续通过本地 Maven 坐标消费 `cc.mcstory:lm-core:1.1.0-SNAPSHOT`，该坐标已由 `LmCore-v2 mvn clean install -DskipTests` 更新；`LmWeChat` 与 `xchat` 的本地 systemPath 已切到 `F:/mcplugins/LmCore-v2/target/lm-core-1.1.0-SNAPSHOT.jar`；`LmPlayerTalent/taboolib-poc` 保持无 `LmCore`、无 `Vault`、无 `PlayerPoints`。
+- 本轮基础能力接入没有新增任何 `PlayerStateHandle`。运行态复核中 `/lmcore status` 仍显示 `Player state sync: registered-handles=0, ready=0`，符合“基础服务先接，玩家状态后续按真实需求专项接入”的边界。
+- 2026-04-28 已追加 `LmVIP` 基础能力接入验证：`LmVIP` Gradle 编译依赖通过本地 Maven 坐标 `cc.mcstory:lm-core:1.1.0-SNAPSHOT` 消费 `LmCore-v2`，运行时仍依赖插件名 `LmCore` 与 `LuckPerms`，数据库继续走业务表 `lmvip_*`，不新增 `PlayerStateHandle`。
 
-2026-04-27 已完成第一个业务插件试点：`F:/mcplugins/LmSkillView` 的技能升级等级已接入 `LmCore-v2` 的 `PlayerStateSyncService`，并通过本地 MySQL / test-cell smoke。该试点证明 V2 可以作为业务插件依赖替换 V1 进行灰度，但尚不代表可无条件全量替换 V1；全量替换前仍需逐个下游插件按接入合同跑 smoke，并确认 Waterfall bridge 与生产配置一致。
+# 待验证点
 
-- `docs/superpowers/plans/2026-04-26-player-state-lease-epoch.md`
+- `LMMasterLoot` 已覆盖转服后二次尝试不超发和两个后端近同时点击不超发；尚未做多轮 / 更多玩家 / 长时间 claimed 压测。
+- `SkinWardrobe` 已覆盖命令驱动的跨服装备状态恢复；Germ GUI 跨服打开后的预览截图和变体按钮 hit-test 仍是后续专项。
+- `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
+- 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
+- 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
 
-Phase 3 已把 Bukkit source 屏障从直接 `releaseAll` 切到 `prepareTransfer`。prepare 成功会保存 dirty snapshot、标记 session `TRANSFER_READY`、写入 `transfer_id`，并移除源服本地 entry；prepare 失败会标记 intent `FAILED` 并回滚已标记 session。
+# 当前结论
 
-Phase 4 已让 target load 消费 `TRANSFER_READY`：只有 intent 目标服等于本服时，才会用 `session_id + transfer_id + lease_epoch` 原子接管 session、递增 `lease_epoch`、加载业务快照，并在同一事务内把 session 标为 `READY`、intent 标为 `COMMITTED`。错误目标服快速 fail-closed，过期 intent 标为 `EXPIRED` 且不接管。
-
-Phase 5 已让 Waterfall 发出 `prepare-transfer-intent`，协议版本仍为 `2`。新请求包含独立 `transferId`、`fencingToken`、`deadlineAt`，并把这些字段纳入 HMAC；Bukkit 侧 source listener 读取后调用六参数 `prepareTransfer`，把 fencing token 存入 transfer intent。Bukkit 侧仍保留旧 `prepare-transfer` 解码兼容，旧请求会把 `requestId` 映射为 transfer/fencing 字段。
-
-Phase 6 已补 transfer reaper：`player-state.transfer-reaper-interval-seconds` 控制定时标记过期 intent，并刷新 `/lmcore status` 的 `Transfer intents` 统计。自审发现并修复一个 V2 结构风险：同一次代理 transfer 会被多个 `PlayerStateHandle` 复用，transfer intent 表必须按 `(plugin_key, state_key, transfer_id)` 分行，否则第一个 handle commit 后后续 handle 会失败；旧 `transfer_id` 单列主键表已有迁移测试覆盖。
-
-# Phase 1 关键验收
-
-- 新库建表直接包含 `lease_epoch BIGINT NOT NULL DEFAULT 0`：已完成。
-- 旧库自动补 `lease_epoch` 列，重复列异常安全忽略：已完成。
-- target 接管 source session 时 `lease_epoch` 单调递增：已完成。
-- source 旧 entry 在 target 接管后执行 `save` 返回 `STALE_SESSION`，不写业务表：已完成。
-- source 旧 entry 在 target 接管后执行 `heartbeat` 标记 `STALE`：已完成。
-- source 旧 entry 在 target 接管后执行 `release` 返回 `false`，不能删除 target session：已完成。
-
-# 验证记录
-
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，28 tests。
-- `mvn test`：通过，44 tests。
-- `mvn -f waterfall-bridge/pom.xml test`：通过，9 tests。
-- `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，3 tests。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#coordinatorCreatesTransferIntentTable" test`：通过，1 test。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#prepareTransferFlushesDirtySnapshotAndKeepsSessionForTarget+prepareTransferFailsClosedWhenDirtySaveFails" test`：通过，2 tests。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferIntentAndCommitsIt" test`：先失败后通过，覆盖 Phase 4 红绿测试。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferIntentAndCommitsIt+wrongTargetCannotConsumePreparedTransferIntent+targetDoesNotConsumeExpiredPreparedTransferIntent" test`：通过，3 tests。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，34 tests。
-- `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，4 tests。
-- `mvn test`：通过，54 tests。
-- `mvn -f waterfall-bridge/pom.xml test`：通过，9 tests。
-- `mvn "-Dtest=PlayerStateTransferMessagesTest#prepareTransferIntentRequestDecodesTransferFieldsAndDeadline+prepareTransferIntentRejectsTokenThatDoesNotSignDeadline" test`：先失败后通过，覆盖 Bukkit intent 协议红绿测试。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#prepareTransferStoresProxyFencingToken" test`：先失败后通过，覆盖 source prepare 存储代理 fencing token。
-- `mvn -f waterfall-bridge/pom.xml "-Dtest=PlayerStateTransferBarrierTest#transferRequestUsesIntentModePayload" test`：先失败后通过，覆盖 Waterfall 发包切到 intent mode。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#targetConsumesPreparedTransferForMultipleStateHandles" test`：先失败后通过，覆盖多 `PlayerStateHandle` 共用代理 transferId 时逐状态消费 intent。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#transferReaperExpiresOpenIntentsAndUpdatesStatus" test`：先缺方法失败后通过，覆盖 reaper 过期标记和 status 统计。
-- `mvn "-Dtest=PlayerStateTransferIntentStoreTest#oldTransferIntentTableIsMigratedForScopedRows" test`：先旧表缺 scoped 列失败后通过，覆盖旧 transfer 表迁移。
-- `mvn "-Dtest=PlayerStateTransferIntentStoreTest" test`：通过，5 tests。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest" test`：通过，37 tests。
-- `mvn test`：通过，60 tests。
-- `mvn -f waterfall-bridge/pom.xml test`：通过，10 tests。
-- `powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -PlayerName Bot -TargetServer cell-03`：通过，脚本输出 prepare intent 期望文案和 bot/控制台命令。
-- `mvn package`：通过，60 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
-- `mvn -f waterfall-bridge/pom.xml package`：通过，10 tests，并按现有 Maven 配置复制 Waterfall bridge jar 到本地 Paper 插件目录。
-- `powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -PlayerName Bot -TargetServer cell-03`：通过，真实 BC test-cell 完成 `cell-02 -> cell-03` 跨服，并完成 stop/restore/release 清理。
-- 临时 Java/JDBC 验证器直连 `127.0.0.1:3306` MySQL：通过，旧 `PRIMARY KEY (transfer_id)` 的 `lmcore_player_state_transfer` 可迁移为 `PRIMARY KEY (plugin_key, state_key, transfer_id)`；同一 `transfer_id` 不同 `state_key` 可共存，完全重复复合键被 MySQL 拒绝。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#playerStatusLinesIncludeLocalAndDatabaseSession+playerTransferLinesListRecentTransferIntents+transferReaperExpiresOpenIntentsAndUpdatesStatus" test`：先缺公开诊断方法失败后通过，覆盖 Phase 7 服务层诊断和手动 reaper。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#statusLinesWarnWhenSqlTimeoutDisabledAndOpenTransferIsOld" test`：先缺风险提示失败后通过，覆盖 SQL timeout 关闭和 open transfer 最老年龄提示。
-- `mvn "-Dtest=LmCoreCommandTest" test`：先命令路由未接入失败后通过，覆盖 `/lmcore playerstate status` 和 `/lmcore playerstate reaper run`。
-- `mvn test`：通过，65 tests。
-- `git diff --check`：通过，无空白错误，仅 Windows CRLF 提示。
-- `mvn package`：通过，65 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：先因主脚本缺少 `-Json` 红测失败，补脚本后通过，覆盖 `success` / `source-timeout` dry-run JSON 契约。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -Scenario success -PlayerName Bot -TargetServer cell-03`：通过，输出现有人工跨服命令清单。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario success -PlayerName Bot -TargetServer cell-03`：通过，输出 `ok=true`、`observedState=transfer-succeeded`、`cleanup.deploymentRestored=true`，并通过 Waterfall 日志确认 `targetObservation.targetConnected=true`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 `expectedOutcome=transfer-cancelled` 与 `observedState=dry-run`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 test-cell dry-run、临时 channel mismatch 故障注入说明与 `deploymentRestored=true`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：第一次因 test-cell 租约占用返回 `ok=false`；修正脚本配置注入和 BC 日志判据后已通过，输出 `ok=true`、`observedState=transfer-cancelled`、`cleanup.deploymentRestored=true`。关键证据：source 后端启动为 `channel=LmCoreNoAck`，Waterfall 日志包含 `blocked transfer ... source server did not acknowledge`，且阻断后没有 `ServerConnector [cell-03] has connected`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：再次通过，新增覆盖 `target-wrong-server` dry-run JSON 契约和非 dry-run unit-backed JSON 契约。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -Scenario target-wrong-server -Json -PlayerName Bot -TargetServer cell-03`：通过，输出纯 JSON，`ok=true`、`expectedOutcome=target-load-failed`、`observedState=unit-covered`，并运行 `DefaultPlayerStateSyncServiceTest#wrongTargetCannotConsumePreparedTransferIntent`。该场景显式标记 `synthetic=true`，因为真实 BC 命令路径不会自然生成 intent target 与 connect target 不一致的流量。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：再次通过，新增覆盖 `source-crash-after-ready` 与 `multi-handle` 的 dry-run JSON 契约和非 dry-run unit-backed JSON 契约；三个 unit-backed 场景都会在非 dry-run 下运行对应 `DefaultPlayerStateSyncServiceTest`。
-- `mvn "-Dtest=DefaultPlayerStateSyncServiceTest#schemaAutoMigrateDisabledFailsFastOnOldCoordinatorTable+schemaLinesReportCoordinatorSchemaWithoutMutating" test`：通过，覆盖关闭自动迁移后的旧 session 表 fail-fast 和只读 schema 输出不补列。
-- `mvn "-Dtest=LmCoreCommandTest#playerStateSchemaCommandPrintsSchemaDiagnostics" test`：通过，覆盖 `/lmcore playerstate schema` 命令路由。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateMySqlSchema.ps1" -Json`：通过，临时库自动删除；输出 `migratedPrimaryKey=true`、`duplicateTransferIdAcrossStates=true`、`primaryKey=PLUGIN_KEY,STATE_KEY,TRANSFER_ID`、`rowsWithSameTransferId=2`。
-- `mvn "-Dtest=LmCoreCommandTest" test`：通过，新增覆盖 `/lmcore status` 输出玩家状态转服屏障风险，以及 `playerstate schema` tab completion。
-- `knowledge/09-player-state-integration-contract.md`：已补接入合同，覆盖真实 API、失败态、禁止模式、smoke 清单和运维检查。
-- `knowledge/10-player-state-v2-rollout-checklist.md`：已补发布与灰度清单，覆盖上线硬门槛、必跑验证、灰度顺序、观察指标、回滚边界和停止条件。
-- `mvn package`：通过，70 tests，并按现有 Maven 配置复制 `LmCore.jar` 到本地 Paper 插件目录。
-- `mvn -f waterfall-bridge/pom.xml package`：通过，10 tests，并按现有 Maven 配置复制 Waterfall bridge jar 到本地 Paper 插件目录。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：通过，smoke 脚本契约测试成功。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateMySqlSchema.ps1" -Json`：通过，临时库自动删除；输出 `migratedPrimaryKey=true`、`duplicateTransferIdAcrossStates=true`、`primaryKey=PLUGIN_KEY,STATE_KEY,TRANSFER_ID`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -Json -Scenario success -PlayerName Bot -TargetServer cell-03`：先发现 `-Json` 构建阶段会把 Maven stderr warning 误当失败；修复脚本后通过，输出 `ok=true`、`observedState=transfer-succeeded`、`cleanup.deploymentRestored=true`，Waterfall 日志确认 `targetConnected=true`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -UseTestCellBc -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03`：通过，输出 `ok=true`、`observedState=transfer-cancelled`、`cleanup.deploymentRestored=true`，Waterfall 日志确认 `blocked=true` 且 `targetConnectedAfterBlock=false`。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`：修复后再次通过，新增 fake Maven 回归覆盖：JSON 模式下 Maven stderr 有 warning 但 exit code 为 0 时不应失败。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-TestCellLmCoreDiagnostics.ps1" -SkipBuild -Json -CellId cell-02`：通过，真实 test-cell 启动 LmCore 后执行 `/lmcore status` 与 `/lmcore playerstate schema`；脚本会准备临时 MySQL schema、验证 transfer 旧主键迁移、补齐 session/revision 协调表、检查无 `PROXY_BARRIER_*` / `SQL_TIMEOUT_DISABLED` / `WORKER_QUEUE_NEAR_FULL` / `OPEN_TRANSFER_OLDEST_MS` 风险，并在结束后 stop、restore、release、删除临时库。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-PlayerStateV2ReleaseSmoke.ps1"`：通过，覆盖统一发布 smoke wrapper 的 JSON 聚合、BC success/source-timeout 双场景调用和失败短路。
-- `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1" -SkipBuild -Json`：通过，统一入口顺序执行 schema smoke、Waterfall bridge smoke 契约测试、真实 BC `success`、真实 BC `source-timeout`、真实 LmCore diagnostics；输出 `ok=true`，`bcSuccess.observedState=transfer-succeeded`，`bcSourceTimeout.observedState=transfer-cancelled`，`diagnostics.commands` 两条命令均 `ok=true`，总 cleanup 显示 `deploymentRestored=true`、`databaseDropped=true`、`diagnosticDatabaseDropped=true`、`leaseReleased=true`。
-- `F:/mcplugins/LmSkillView` 业务试点：`mvn test` 通过；`blackboxpro-manual-session` 以 `F:/mcplugins/LmCore-v2/target/lm-core-1.1.0-SNAPSHOT.jar` 部署为 `LmCore.jar` 后，`open` 返回 `ok=true`、`relayOk=true`、`botReady=true`、`profileHealthOk=true`，`close` 返回 `ok=true` 并恢复 test-cell 基线 `LmCore.jar=1510548`。
+PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。当前阶段可以转为“多轮并发压测 / 失败注入 / 慢速 release 阶段选择”。
 
 # 下一步
 
-已提交基线：`68d5691 实现玩家状态 V2 transfer intent 接管链路`。
+1. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
+2. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
+3. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
+4. 单独复核 `DefaultPlayerStateSyncServiceTest.releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 的时序稳定性，避免偶发失败影响后续自动 smoke。
+5. 如继续找下一批 V2 接入对象，优先从任务进度、等级、解锁、统计值这类玩家个人 snapshot 插件筛选；不要把“需要数据库”的插件自动列为 PlayerState 候选。
 
-Phase 7 已实现核心诊断入口：`/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`。Phase 8 已开始：`Invoke-WaterfallBridgeSmoke.ps1` 支持 `-Scenario success|source-timeout|target-wrong-server|source-crash-after-ready|multi-handle` 与 `-Json` 输出；`source-timeout` 用 test-cell 临时 channel mismatch 模拟源服无 ack，避免在生产配置中加入危险故障注入。真实 `success` 与 `source-timeout` 均已跑通，wrapper 以 Waterfall 日志确认目标连接或阻断，避免 BlackBoxPro relay 在失败场景误判成功；其余三个因真实 BC 路径无法安全自然构造，已作为 synthetic/unit-covered 场景接入。
+# 验证记录
 
-后续硬化计划见：
-
-- `knowledge/08-player-state-v2-hardening-plan.md`
-
-下一步建议继续选择低风险业务插件按 `knowledge/09-player-state-integration-contract.md` 做 V2 接入试点；发布前统一验证入口已收口为 `scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1 -SkipBuild -Json`。继续保持 V2 改动只落在 `F:/mcplugins/LmCore-v2`。当前可替代 V1 的范围是“已按合同完成 smoke 的试点插件”，不是全量下游插件。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，70 tests。
+- `F:/mcplugins/LmCore-v2/waterfall-bridge`: `mvn package` 通过，10 tests。
+- `F:/mcplugins/SkinWardrobe`: `mvn package -DskipTests` 通过，产物 `target/LmSkinWardrobe-1.0.0.jar`。
+- `F:/mcplugins/SkinWardrobe/scripts/Invoke-PlayerStateV2SkinWardrobeBcSmoke.ps1 -BotCellId cell-04 -SourceBackendId cell-04 -TargetBackendId cell-03 -SkipBuild -Json`: `ok=true`，`bcConnect=localhost:25645`，`bcSmoke.ok=true`，`databaseEvidence.ok=true`。
+- SkinWardrobe 关键断言：`/lmcore status` 包含 `registered-handles=1, ready=1`；`/lmcore playerstate status zzzderk` 包含 `LmSkinWardrobe/skin-wardrobe-player-data local=READY, dirty=false`；`/lmcore playerstate transfers zzzderk 5` 包含 `source=cell-04,target=cell-03,state=COMMITTED`。
+- SkinWardrobe SQL 证据：`lmsw_player_equipped category_hex=E5B8BDE5AD90, skin_id=test_hat_20260101_variant, variant_id=black`。
+- SkinWardrobe 收尾复查：`cell-03/cell-04` 无租约；端口 `25645/25595/38110/38111/25585/38100/38101` 均未监听；`.codex-smoke-backup`、`TestCellBcBridgeHelper.jar`、`start-bc-backend-*.cmd` 均不存在；测试玩家 `lmsw_player_*` 与 `lmcore_player_state_*` 行计数均为 0。
+- `F:/mcplugins/LMMasterLoot/scripts/Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1 -BotCellId cell-04 -SourceBackendId cell-04 -TargetBackendId cell-03 -SkipBuild -Json`: 子智能体报告 `ok=true`，target 二次尝试后 `claimed_count=1`，cleanup 无残留。
+- `F:/mcplugins/LmCore-v2/scripts/Invoke-PlayerStateV2MultiHandleBcSmoke.ps1 -BotCellId cell-02 -SourceBackendId cell-02 -TargetBackendId cell-03 -SkipBuild -Json`: `ok=true`，`bcConnect=localhost:25645`，cleanup 中 `bcStopped=true, prepareRestored=true, artifactsRestored=true, databaseRowsReset=true`。
+- 多 handle SQL 证据：`lmsw_player_equipped category_hex=E5B8BDE5AD90, skin_id=test_hat_20260101_variant, variant_id=black`；`lmml_player_state lootbox_id=test, draw_count=1`；`lmloot_bctest_claimed_records reward_name=BC_LIMITED_REWARD, claimed_count=1`；`lmloot_bctest_win_records row_count=1`。
+- 2026-04-28 收尾复查：`cell-02/cell-03` 无租约；端口 `25645/25575/38090/38091/25585/38100/38101` 均未监听；相关 `.codex-smoke-backup`、`TestCellBcBridgeHelper.jar`、`start-bc-backend-*.cmd` 均不存在；测试玩家 `lmsw_player_*`、`lmml_player_state`、`lmloot_bctest_*`、`lmcore_player_state_*` 行计数均为 0 或临时表已不存在。
+- PowerShell AST 复查：`Invoke-PlayerStateV2MultiHandleBcSmoke.ps1` 与 `Invoke-PlayerStateV2MultiHandleBcHook.ps1` 均为 `errorCount=0`。
+- `F:/mcplugins/LmCore-v2`: `mvn -Dtest=DefaultPlayerStateSyncServiceTest test` 通过，43 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package -DskipTests` 通过，重新生成 `target/lm-core-1.1.0-SNAPSHOT.jar`。
+- `F:/mcplugins/LMMasterLoot`: `mvn test` 通过，12 tests；`mvn package -DskipTests` 通过。
+- `F:/mcplugins/LMMasterLoot/scripts/Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1 -BotCellId cell-02 -SourceBackendId cell-02 -TargetBackendId cell-03 -ConcurrentClaim -SkipBuild -Json`: `ok=true`，DB 证据为 `lmml_player_state_draw_sum=1`、`lmloot_bctest_claimed_records claimed_count=1`、`lmloot_bctest_win_records_summary=1`，中奖者为 `zzztarget`。
+- 2026-04-28 concurrent claimed 收尾复查：`cell-02/cell-03` 无租约；端口 `25645/25575/38090/38091/25585/38100/38101` 均未监听；两个测试玩家 `lmml_player_state` 残留为 0，`lmloot_bctest_claimed_records` / `lmloot_bctest_win_records` 临时表不存在。
+- `F:/mcplugins/LmCore-v2`: `mvn clean install -DskipTests` 通过；`mvn package` 通过，71 tests。
+- `F:/mcplugins/LmAiSupport`: `mvn test` 通过，8 tests；`mvn package` 通过，8 tests。
+- `F:/mcplugins/LmAuditWatch`: `mvn test` 通过；`mvn package` 通过，多模块构建成功。
+- `F:/mcplugins/LmPlayerTalent/taboolib-poc`: `.\gradlew.bat test` 通过；`.\gradlew.bat build` 通过；`rg "LmCore|Vault|PlayerPoints|LegendCore|LegendWarehouse|lm-core|cc\.mcstory"` 在活动源码和 Gradle 文件无命中。
+- `F:/mcplugins/Lmshop`: `mvn test` 通过，42 tests；`mvn package -DskipTests` 通过。
+- `F:/mcplugins/LmWeChat`: `py -3 -m pytest scripts/tests/test_run_lmwechat_blackbox_smoke.py` 通过，35 tests；`mvn -DforkCount=0 test` 通过，126 tests；`mvn package -DskipTests` 通过；BlackBox `smoke / persistence / redis / two-player` 均 `outcome=passed`。
+- `F:/mcplugins/xchat`: `mvn compile` 通过；`mvn package -DskipTests` 通过并复制 `xchat.jar`；test-cell `cell-05` 临时部署 `LmCore-v2 + xchat + LmWeChat` 后 `Xchat v1.1-SNAPSHOT` enabled，`/xchat`、`/xchat all`、`/xchat local`、`/wechat profile 03016f78-18ac-377d-9ac7-68a909d070c2` 均由 relay 成功发送，客户端 screen state 为 `open=true`，并生成截图 `xchat-v2-smoke/001_after_xchat_local.png`、`002_after_wechat_profile.png`。
+- 基础能力接入收尾复查：旧路径扫描 `F:/mcplugins/LmCore/` 在六个仓库非构建产物中无命中；test-cell 全部 `locked=false`；`cell-05` 端口 `25605/38120/38121` 无监听；临时 `xchat.jar` 与 `plugins/Xchat/` 已清理。
+- `F:/mcplugins/LmVIP`: `F:/mcplugins/LmBattlePass/gradlew.bat -p F:/mcplugins/LmVIP clean build --stacktrace` 通过；test-cell `cell-01` 临时部署 `LmCore-v2 + LuckPerms-Bukkit-5.4.145 + LmVIP` 后 `/lmcore status` 包含 `LmVIP`、`available`、`registered-handles=0`，`/lmcore testdb LmVIP` 成功，`/vipadmin season start`、`/vipadmin points add`、`/vipadmin info` 成功；DB 证据为 `lmvip_seasons=1`、`lmvip_transactions=1`、`zzzderk total_points=100, vip_level=1`。
+- `LmVIP` smoke 收尾：本轮 owner 已释放，临时 `LmVIP.jar/LuckPerms.jar` 已删除，`ops.json=[]` 已恢复，`lmvip_%` 测试表已删除；`cell-01` 随后被其他 owner 租用，本轮未继续触碰。
+- `F:/mcplugins/LmCore-v2`: `mvn package -DskipTests` 通过；`F:/minecraft/test-cells/server-cell-1201-06` 部署新 `LmCore.jar` 后，`LmSquad` 1.20.1 / Arclight smoke 显示 `database(default): available`、`Redis event service: enabled=true, operational=true`、`LmSquad enabled`。

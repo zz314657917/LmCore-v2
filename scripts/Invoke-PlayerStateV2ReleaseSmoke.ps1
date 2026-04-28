@@ -13,7 +13,8 @@ param(
     [string]$SchemaScriptPath = "",
     [string]$BridgeContractScriptPath = "",
     [string]$BridgeSmokeScriptPath = "",
-    [string]$DiagnosticsScriptPath = ""
+    [string]$DiagnosticsScriptPath = "",
+    [int]$StepTimeoutSec = 1200
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,6 +69,12 @@ function Complete-Result {
     }
 }
 
+function Convert-CommandOutputToText {
+    param([object[]]$Output)
+
+    return ([string]::Join([Environment]::NewLine, @($Output | ForEach-Object { [string]$_ }))).Trim()
+}
+
 function Invoke-MavenPackage {
     param([string]$PomPath)
 
@@ -79,7 +86,7 @@ function Invoke-MavenPackage {
     } finally {
         $ErrorActionPreference = $previousErrorActionPreference
     }
-    $text = ($output | Out-String).Trim()
+    $text = Convert-CommandOutputToText -Output $output
     if ($LASTEXITCODE -ne 0) {
         if ([string]::IsNullOrWhiteSpace($text)) {
             throw "Maven package failed: $PomPath"
@@ -93,7 +100,8 @@ function Invoke-StepScript {
         [string]$Name,
         [string]$ScriptPath,
         [string[]]$Arguments = @(),
-        [switch]$JsonOptional
+        [switch]$JsonOptional,
+        [int]$TimeoutSec = $StepTimeoutSec
     )
 
     if (-not (Test-Path -LiteralPath $ScriptPath)) {
@@ -101,9 +109,17 @@ function Invoke-StepScript {
         throw "Step script not found: $ScriptPath"
     }
     Write-SmokeHost "[LmCore] Running release smoke step: $Name"
-    $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @Arguments
-    $exitCode = $LASTEXITCODE
-    $text = ($output | Out-String).Trim()
+    try {
+        $run = Invoke-PowerShellScriptWithTimeout -ScriptPath $ScriptPath -Arguments $Arguments -TimeoutSec $TimeoutSec
+    } catch {
+        $Result.failedStep = $Name
+        throw
+    }
+    $exitCode = $run.exitCode
+    $text = $run.text
+    if ([string]::IsNullOrWhiteSpace($text) -and -not [string]::IsNullOrWhiteSpace($run.stderr)) {
+        $text = $run.stderr
+    }
     $jsonResult = $null
     if (-not [string]::IsNullOrWhiteSpace($text)) {
         try {
@@ -131,6 +147,69 @@ function Invoke-StepScript {
         throw "Release smoke step failed: $Name"
     }
     return $step
+}
+
+function Invoke-PowerShellScriptWithTimeout {
+    param(
+        [string]$ScriptPath,
+        [string[]]$Arguments = @(),
+        [int]$TimeoutSec = 1200
+    )
+
+    $argumentsJson = @($Arguments) | ConvertTo-Json -Compress -Depth 5
+    $outputPath = [System.IO.Path]::GetTempFileName()
+    $job = Start-Job -ScriptBlock {
+        param(
+            [string]$ChildScriptPath,
+            [string]$ChildArgumentsJson,
+            [string]$ChildOutputPath
+        )
+
+        $ChildArguments = @()
+        if (-not [string]::IsNullOrWhiteSpace($ChildArgumentsJson)) {
+            $ChildArguments = @($ChildArgumentsJson | ConvertFrom-Json)
+        }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ChildScriptPath @ChildArguments *> $ChildOutputPath
+        [pscustomobject]@{
+            exitCode = $LASTEXITCODE
+            outputPath = $ChildOutputPath
+            stderr = ""
+        }
+    } -ArgumentList $ScriptPath, $argumentsJson, $outputPath
+    try {
+        if (-not (Wait-Job -Job $job -Timeout ([Math]::Max(1, $TimeoutSec)))) {
+            Stop-Job -Job $job -ErrorAction SilentlyContinue
+            throw "Step script timed out after ${TimeoutSec}s: $ScriptPath"
+        }
+        if ($job.State -eq "Failed") {
+            throw "Step script job failed: $($job.ChildJobs[0].JobStateInfo.Reason.Message)"
+        }
+        $received = @(Receive-Job -Job $job)
+        $payload = @($received | Where-Object { $_.PSObject.Properties["exitCode"] } | Select-Object -Last 1)
+        if ($payload.Count -eq 0) {
+            return [pscustomobject]@{
+                exitCode = 0
+                text = if (Test-Path -LiteralPath $outputPath) { (Get-Content -Raw -Encoding UTF8 -LiteralPath $outputPath).Trim() } else { Convert-CommandOutputToText -Output $received }
+                stderr = ""
+            }
+        }
+        $text = if (Test-Path -LiteralPath $payload[0].outputPath) {
+            (Get-Content -Raw -Encoding UTF8 -LiteralPath $payload[0].outputPath).Trim()
+        } else {
+            ""
+        }
+        if ([string]::IsNullOrWhiteSpace($text) -and (Test-Path -LiteralPath $outputPath)) {
+            $text = (Get-Content -Raw -Encoding UTF8 -LiteralPath $outputPath).Trim()
+        }
+        return [pscustomobject]@{
+            exitCode = $payload[0].exitCode
+            text = $text
+            stderr = $payload[0].stderr
+        }
+    } finally {
+        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $outputPath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Select-StepJsonSummary {
@@ -280,7 +359,11 @@ try {
     }
     $Result.ok = $true
 } catch {
-    Add-SmokeError $_.Exception.Message
+    $errorDetail = $_.Exception.Message
+    if ($_.ScriptStackTrace) {
+        $errorDetail = $errorDetail + " " + ($_.ScriptStackTrace -replace "\s+", " ")
+    }
+    Add-SmokeError $errorDetail
     $Result.ok = $false
     if (-not $Result.failedStep) {
         $Result.failedStep = "build"
