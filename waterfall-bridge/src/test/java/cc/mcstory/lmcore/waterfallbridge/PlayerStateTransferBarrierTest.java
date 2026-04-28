@@ -4,6 +4,8 @@ import net.md_5.bungee.api.config.ServerInfo;
 import net.md_5.bungee.api.connection.Server;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -97,6 +99,39 @@ public final class PlayerStateTransferBarrierTest {
                 5000,
                 "secret"
         ).length > 0);
+    }
+
+    @Test
+    public void transferRequestUsesIntentModePayload() throws Exception {
+        byte[] payload = PlayerStateTransferMessages.writePrepareRequest(
+                "request-1",
+                "00000000-0000-0000-0000-000000000123",
+                "Steve",
+                "survival-1",
+                "survival-2",
+                5000,
+                "secret"
+        );
+
+        DataInputStream input = new DataInputStream(new ByteArrayInputStream(payload));
+        assertEquals(PlayerStateTransferMessages.MAGIC, input.readInt());
+        assertEquals(PlayerStateTransferMessages.VERSION, input.readByte());
+        assertEquals("prepare-transfer-intent", input.readUTF());
+        String requestId = input.readUTF();
+        String transferId = input.readUTF();
+        String fencingToken = input.readUTF();
+        assertEquals("request-1", requestId);
+        assertFalse("transfer id should not reuse request id", requestId.equals(transferId));
+        assertTrue("fencing token should be generated", fencingToken.length() >= 16);
+        assertEquals("00000000-0000-0000-0000-000000000123", input.readUTF());
+        assertEquals("Steve", input.readUTF());
+        assertEquals("survival-1", input.readUTF());
+        assertEquals("survival-2", input.readUTF());
+        long requestedAt = input.readLong();
+        long deadlineAt = input.readLong();
+        assertEquals(5000L, deadlineAt - requestedAt);
+        assertEquals(5000, input.readInt());
+        assertTrue("signed token should be present", input.readUTF().length() > 0);
     }
 
     private ProxyBridgeConfig config() {

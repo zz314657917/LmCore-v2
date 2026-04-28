@@ -3,10 +3,10 @@ main: cc.mcstory.lmcore.LmCorePlugin
 version: 1.1.0
 author: Codex
 depend: [PlaceholderAPI]
-softdepend: [PlayerChat, PlayerCurrency, Vault, PlayerPoints]
+softdepend: [PlayerChat, PlayerCurrency, Vault, PlayerPoints, MythicMobs, NeigeItems]
 commands:
   lmcore:
-    usage: /lmcore <status|deps|reload|cleanlogs|testdb [PluginName]|testai>
+    usage: /lmcore <status|deps|reload|cleanlogs|playerstate|item|testdb [PluginName]|testai>
     aliases: [lmc]
 permissions:
   lmcore.admin:

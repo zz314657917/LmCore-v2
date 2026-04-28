@@ -1,7 +1,7 @@
 ---
 title: Build And Verify
 type: build
-repo: LmCore
+repo: LmCore-v2
 last_verified: 2026-04-25
 ---
 
@@ -46,6 +46,7 @@ last_verified: 2026-04-25
 - `/lmcore reload`：确认旧 `config.yml` 会补入新默认项，但不会覆盖已有值
 - 如果改了 `waterfall-bridge`：确认后端服仍能正确拿到桥接返回的 `serverId` 和 `serverGroup`
 - 如果改了玩家状态转服屏障：确认两端 `channel` 一致，且 Bukkit 1.12.2 下保持 20 字符以内
+- 如果改了 Waterfall/BC 转服 smoke：先跑 `powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/Test-WaterfallBridgeSmoke.ps1"`，再按需要跑 `scripts/Invoke-WaterfallBridgeSmoke.ps1 -Scenario success|source-timeout`
 
 # Windows 注意事项
 - PowerShell 中执行批处理优先使用 `npm.cmd` 或 `gradlew.bat` / `mvn`

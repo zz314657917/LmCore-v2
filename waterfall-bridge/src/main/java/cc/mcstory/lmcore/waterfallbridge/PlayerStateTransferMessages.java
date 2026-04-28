@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -14,6 +15,7 @@ final class PlayerStateTransferMessages {
     static final int MAGIC = 0x4C4D5053;
     static final byte VERSION = 2;
     static final String OP_PREPARE_TRANSFER = "prepare-transfer";
+    static final String OP_PREPARE_TRANSFER_INTENT = "prepare-transfer-intent";
     static final String OP_PREPARE_TRANSFER_RESULT = "prepare-transfer-result";
 
     private PlayerStateTransferMessages() {
@@ -30,27 +32,36 @@ final class PlayerStateTransferMessages {
         if (normalizedSecret.isEmpty()) {
             throw new IOException("transfer shared secret is empty");
         }
+        String transferId = UUID.randomUUID().toString();
+        String fencingToken = UUID.randomUUID().toString();
         long requestedAt = System.currentTimeMillis();
+        long deadlineAt = requestedAt + Math.max(1, timeoutMillis);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(bytes);
         output.writeInt(MAGIC);
         output.writeByte(VERSION);
-        output.writeUTF(OP_PREPARE_TRANSFER);
+        output.writeUTF(OP_PREPARE_TRANSFER_INTENT);
         output.writeUTF(nullToEmpty(requestId));
+        output.writeUTF(transferId);
+        output.writeUTF(fencingToken);
         output.writeUTF(nullToEmpty(playerUuid));
         output.writeUTF(nullToEmpty(playerName));
         output.writeUTF(nullToEmpty(sourceServerId));
         output.writeUTF(nullToEmpty(targetServerId));
         output.writeLong(requestedAt);
+        output.writeLong(deadlineAt);
         output.writeInt(timeoutMillis);
-        output.writeUTF(prepareAuthToken(
+        output.writeUTF(prepareIntentAuthToken(
                 normalizedSecret,
                 requestId,
+                transferId,
+                fencingToken,
                 playerUuid,
                 playerName,
                 sourceServerId,
                 targetServerId,
                 requestedAt,
+                deadlineAt,
                 timeoutMillis
         ));
         output.flush();
@@ -109,27 +120,33 @@ final class PlayerStateTransferMessages {
         return value == null ? "" : value.trim();
     }
 
-    private static String prepareAuthToken(String sharedSecret,
-                                           String requestId,
-                                           String playerUuid,
-                                           String playerName,
-                                           String sourceServerId,
-                                           String targetServerId,
-                                           long requestedAt,
-                                           int timeoutMillis) throws IOException {
+    private static String prepareIntentAuthToken(String sharedSecret,
+                                                 String requestId,
+                                                 String transferId,
+                                                 String fencingToken,
+                                                 String playerUuid,
+                                                 String playerName,
+                                                 String sourceServerId,
+                                                 String targetServerId,
+                                                 long requestedAt,
+                                                 long deadlineAt,
+                                                 int timeoutMillis) throws IOException {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(bytes(sharedSecret), "HmacSHA256"));
             update(mac, requestId);
+            update(mac, transferId);
+            update(mac, fencingToken);
             update(mac, playerUuid);
             update(mac, playerName);
             update(mac, sourceServerId);
             update(mac, targetServerId);
             update(mac, String.valueOf(requestedAt));
+            update(mac, String.valueOf(deadlineAt));
             update(mac, String.valueOf(timeoutMillis));
             return hex(mac.doFinal());
         } catch (Exception exception) {
-            IOException ioException = new IOException("failed to sign transfer request");
+            IOException ioException = new IOException("failed to sign transfer intent request");
             ioException.initCause(exception);
             throw ioException;
         }

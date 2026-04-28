@@ -15,6 +15,7 @@ LmCore 是 Lm 系列插件的公共依赖插件，目标环境为 Java 8、Spigo
 - `ChatService`：PlayerChat / Bukkit 聊天捕获适配
 - `EconomyService`：Vault / PlayerPoints / PlayerCurrency 统一支付
 - `PlaceholderService`：统一 PlaceholderAPI 解析
+- `ItemService`：统一 Bukkit 物品构建，并通过软依赖适配 MythicMobs / NeigeItems 物品库发放
 - `MessageService`、`PaginationService`、`FormatService`、`CompatService`
 
 ## 数据库配置模型
@@ -126,6 +127,26 @@ if (registration != null) {
 
 其中 `%lmcore_server_id%` 就是当前通过 Waterfall 桥接或本地 fallback 得到的统一服务器 ID。
 
+### ItemService 物品库表达式
+
+`ItemService` 支持解析并发放外部物品库表达式。MythicMobs 和 NeigeItems 都是软依赖；依赖缺失、API 不兼容或物品 ID 不存在时会返回失败结果，不会禁用 LmCore。
+
+```java
+ItemService items = LmCoreApi.require().items();
+ItemGiveResult result = items.giveLibraryItem(player, "mm-SkeletonKingSword*2");
+ItemGiveResult random = items.giveLibraryItem(player, "mm-SkeletonKingSword*{ri:1:4}");
+ItemGiveResult neige = items.giveLibraryItem(player, "ni-item_id::{\"level\":\"1\"}*2");
+```
+
+表达式规则：
+
+- `mm-<id>`：从 MythicMobs 生成物品，例如 `mm-SkeletonKingSword*5`
+- `ni-<id>`：从 NeigeItems 生成物品，例如 `ni-example::{\"key\":\"value\"}*2`
+- 数量后缀只识别表达式末尾的 `*5` 或 `*{ri:1:4}`
+- `ri` 两端包含，`min/max` 必须为正整数且 `min <= max`
+- 默认数量为 `1`，单次最终数量上限为 `2304`
+- `ni-` 的 `::` 后半段会原样传给 NeigeItems；`mm-` 不支持 `::` 参数
+
 ## Waterfall 子服名桥接
 
 如果不想在每个业务插件里单独维护 `server.id`，可以让所有插件统一调用：
@@ -164,6 +185,7 @@ server:
     sync-display-name-with-proxy-id: false
 
 player-state:
+  transfer-reaper-interval-seconds: 30
   proxy-transfer-barrier:
     enabled: true
     timeout-ms: 5000
@@ -198,9 +220,27 @@ player-state-transfer-barrier:
 
 ### 玩家状态转服屏障
 
-启用 `player-state-transfer-barrier` 后，Waterfall 会在玩家从源服转到目标服前先向源服 LmCore 发送保存/释放请求。源服确认 `PlayerStateSyncService.releaseAll(playerId, true, timeout)` 成功后才重新发起转服；超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照。
+启用 `player-state-transfer-barrier` 后，Waterfall 会在玩家从源服转到目标服前先向源服 LmCore 发送 `prepare-transfer-intent`。源服保存 dirty 状态并写入 `TRANSFER_READY` intent 后，代理才重新发起转服；目标服加载时按 `pluginKey/stateKey/transferId + lease_epoch` fencing 原子接管。超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照或旧服迟到删除新 session。
+
+`player-state.transfer-reaper-interval-seconds` 会定期把过期 transfer intent 标记为 `EXPIRED`，并刷新 `/lmcore status` 中的 transfer 统计；配置为 `0` 可关闭定时 reaper。
 
 默认 plugin message channel 使用 `LmCorePS`，是为了兼容 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
+
+业务插件接入玩家状态 V2 前先阅读 `knowledge/09-player-state-integration-contract.md`。核心约束是：只在 `ensureLoaded` 返回 `READY` 后读写 snapshot，保存失败态必须 fail-closed，不能在 Bukkit 主线程阻塞等待 `flush/release`，也不能绕过 LmCore 直接写协调表。
+
+测试服灰度前按 `knowledge/10-player-state-v2-rollout-checklist.md` 检查 shared secret、channel、schema、`/lmcore status` 风险项和 smoke 命令。
+
+### 转服 smoke 脚本
+
+`scripts/Invoke-WaterfallBridgeSmoke.ps1` 用于本地 Waterfall/BC 转服验证，支持 `-Scenario success` 和 `-Scenario source-timeout`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -Scenario success -PlayerName Bot -TargetServer cell-03
+powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -DryRun -Json -Scenario source-timeout -PlayerName Bot -TargetServer cell-03
+powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -Scenario success -PlayerName Bot -TargetServer cell-03
+```
+
+`source-timeout` 只在 test-cell 部署阶段临时把源服 player-state channel 改为 `LmCoreNoAck`，让代理等待源服 ack 超时；脚本结束会按部署快照恢复临时文件，不会向生产配置开放故障注入开关。`-Json` 会输出 `ok/scenario/source/target/expectedOutcome/observedState/cleanup` 等字段，便于 bot 或 CI 读取。
 
 ### 限制
 
@@ -213,10 +253,21 @@ player-state-transfer-barrier:
 /lmcore status
 /lmcore deps
 /lmcore reload
+/lmcore cleanlogs
+/lmcore playerstate status <玩家|UUID>
+/lmcore playerstate transfers <玩家|UUID> [数量]
+/lmcore playerstate reaper run
+/lmcore item give <玩家> mm-SkeletonKingSword*2
+/lmcore item give <玩家> mm-SkeletonKingSword*{ri:1:4}
+/lmcore item give <玩家> ni-item_id::{"key":"value"}*2
 /lmcore testdb
 /lmcore testdb LmAuditWatch
 /lmcore testai 你好
 ```
+
+`playerstate status` 会异步查询每个已注册 state handle 的本地状态与数据库 session；`playerstate transfers` 会列出该玩家最近的 transfer intent；`playerstate reaper run` 只会把已超过 deadline 且仍未完成的 intent 标记为 `EXPIRED`，不会删除 session。
+
+`/lmcore status` 的玩家状态区会额外输出风险提示：SQL 超时关闭、后台队列接近满、以及最老未完成 transfer intent 的等待时间。
 
 ## 已接入插件的数据库用法
 
@@ -251,7 +302,7 @@ F:/minecraft/server/paper-1.12.2/plugins/LmCore.jar
 - Java 8
 - Bukkit/Spigot/Paper/CatServer 1.12.2
 - PlaceholderAPI 为硬依赖
-- PlayerChat、PlayerCurrency、Vault、PlayerPoints 为可选依赖
+- PlayerChat、PlayerCurrency、Vault、PlayerPoints、MythicMobs、NeigeItems 为可选依赖
 - 默认优先使用服务器现有的 `com.mysql.jdbc.Driver`，也支持 `com.mysql.cj.jdbc.Driver`
 
 ## 补充：日志清理与配置补全

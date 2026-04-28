@@ -90,6 +90,7 @@ public final class LmCorePlugin extends JavaPlugin {
                     service.playerDirectory(),
                     service.databases(),
                     service.playerStates(),
+                    service.playerStateTransferBarrier(),
                     service.redis(),
                     service.ai(),
                     service.chat(),
@@ -97,6 +98,7 @@ public final class LmCorePlugin extends JavaPlugin {
                     service.economy(),
                     service.placeholders(),
                     service.compat(),
+                    service.items(),
                     service.messages(),
                     service.scheduler(),
                     service.diagnostics(),
@@ -123,7 +125,7 @@ public final class LmCorePlugin extends JavaPlugin {
         }
 
         if (placeholderExpansion != null) {
-            placeholderExpansion.unregister();
+            placeholderExpansion.unregisterCompat();
             placeholderExpansion = null;
         }
 

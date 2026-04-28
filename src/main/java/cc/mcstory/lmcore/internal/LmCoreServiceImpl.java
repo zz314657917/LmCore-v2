@@ -85,7 +85,7 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         this.ai = new DefaultAiService(plugin, json, scheduler);
         this.chat = new DefaultChatService(plugin);
         this.compat = new DefaultCompatService(messages);
-        this.items = new DefaultItemService(compat);
+        this.items = new DefaultItemService(plugin, compat);
         this.placeholders = new DefaultPlaceholderService();
         this.playerCurrency = new DefaultPlayerCurrencyService(plugin);
         this.economy = new DefaultEconomyService(plugin, playerCurrency);
@@ -140,6 +140,10 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
     public PlayerStateSyncService playerStates() {
         return playerStates;
+    }
+
+    public PlayerStateTransferBarrierListener playerStateTransferBarrier() {
+        return playerStateTransferBarrier;
     }
 
     public long playerStateDisconnectReleaseTimeoutMillis() {

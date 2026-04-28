@@ -15,7 +15,11 @@ LM 系列公共核心库或插件，包含 AI、聊天捕获和通用 API。
 4. `knowledge/05-current-focus.md`
 5. `knowledge/06-ai-runtime-notes.md`
 6. `knowledge/07-player-state-v2-plan.md`
-7. `knowledge/tasks/current-task.md`
+7. `knowledge/08-player-state-v2-hardening-plan.md`
+8. `knowledge/09-player-state-integration-contract.md`
+9. `knowledge/10-player-state-v2-rollout-checklist.md`
+10. `knowledge/tasks/current-task.md`
+11. `knowledge/tasks/timeline.md`
 
 # 当前项目关键目录
 - `src/main/java`

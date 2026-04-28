@@ -1,8 +1,8 @@
 ---
 title: Current Focus
 type: status
-repo: LmCore
-last_verified: 2026-04-25
+repo: LmCore-v2
+last_verified: 2026-04-26
 ---
 
 # 当前默认关注点
@@ -30,10 +30,13 @@ last_verified: 2026-04-25
 - 当前仓库的本地部署动作挂在 `mvn package`，不是 `mvn compile`。
 - 玩家状态跨服交接采用逻辑租约 + revision 校验 + handoff + Waterfall 转服前屏障，不使用长事务数据库锁。
 - Bukkit 1.12.2 plugin message channel 限制 20 字符，玩家状态转服屏障默认使用 `LmCorePS`，两端必须保持一致。
-- Waterfall 转服屏障只接受 `releaseAll(playerId, true, timeout)` 返回 true 作为放行条件；dirty 保存失败或源服无法删除 session 时必须取消本次转服。
-- 玩家状态转服请求复用 `server.proxy-bridge.shared-secret` / `listener.shared-secret` 做 HMAC 签名；后端 shared secret 为空时 Bukkit 屏障会禁用，避免客户端伪造 plugin message 触发 release。
+- Waterfall 转服屏障现在走 `prepare-transfer-intent`：源服只保存 dirty 状态并写入 `TRANSFER_READY` intent，不在代理放行前删除数据库 session。
+- target 服加载时按 `pluginKey/stateKey/transferId + lease_epoch` fencing 消费 intent；同一次代理 transfer 下的多个 `PlayerStateHandle` 必须各自有独立 intent 行。
+- 玩家状态转服请求复用 `server.proxy-bridge.shared-secret` / `listener.shared-secret` 做 HMAC 签名；后端 shared secret 为空时 Bukkit 屏障会禁用，避免客户端伪造 plugin message 触发 prepare。
 - 玩家状态后台执行器现在支持多 worker：同一玩家仍按 `playerOperations` 串行，不同玩家可并行，避免单个慢 MySQL 操作拖住全服状态任务。
 - 玩家状态框架会对通过它取得的 JDBC `Statement` / `PreparedStatement` 设置 `player-state.sql-query-timeout-seconds`，并把协调表显式建为 InnoDB，降低 MySQL 内部锁等待拖垮转服屏障的概率。
+- `player-state.transfer-reaper-interval-seconds` 定期把过期 transfer intent 标为 `EXPIRED`，并刷新 `/lmcore status` 的 transfer 状态统计。
+- `/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]` 和 `/lmcore playerstate reaper run` 已作为 V2 Phase 7 诊断入口接入；查询走异步调度，手动 reaper 只标记过期 intent，不删除 session。`/lmcore status` 会提示 SQL timeout 关闭、worker 队列接近满、最老 open transfer intent 等风险。
 
 # 当前最需要注意
 
@@ -49,3 +52,8 @@ last_verified: 2026-04-25
 - `scripts/Invoke-WaterfallBridgeSmoke.ps1 -UseTestCellBc` 会临时部署 `LmCore.jar` 到后端 test-cell、部署 Waterfall bridge 到 BC，并调用 BlackBoxPro 的 `Run-TestCellBcSmoke.ps1 -CrossServerCommandTemplate "lmcorebridge send {target}"` 做真实 bot 跨服链路。
 - 该 BC smoke 已在 2026-04-25 用 `cell-02 -> cell-03` 跑通：bot 执行 `lmcorebridge send cell-03` 后目标后端 relay 成功，脚本完成 stop / restore / release / 临时 jar 清理。
 - 收尾验证不能停在 `compile`，至少要确认 `mvn test`、`mvn package` 和本地插件目录产物。
+
+# 2026-04-26 Phase 8 补充
+- `scripts/Invoke-WaterfallBridgeSmoke.ps1` 已支持 `-Scenario success|source-timeout` 与 `-Json` 结构化输出；`source-timeout` 使用 test-cell 临时 channel mismatch 模拟源服不回 ack，不把故障注入暴露为生产配置。
+- `success` 与 `source-timeout` 真实 test-cell 已跑通，判据以 Waterfall 日志为准：成功必须出现目标服 `ServerConnector [target] has connected`；超时必须出现 `blocked transfer ... source server did not acknowledge`，且阻断后不能出现目标服连接。
+- `scripts/Test-WaterfallBridgeSmoke.ps1` 是轻量脚本契约测试，当前只验证 `success` 和 `source-timeout` 的 dry-run JSON 输出。

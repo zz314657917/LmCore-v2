@@ -41,6 +41,7 @@ LM 系列公共核心库或插件，包含 AI、聊天捕获和通用 API。
 4. `knowledge/03-build-and-verify.md`
 5. `knowledge/05-current-focus.md`
 6. `knowledge/tasks/current-task.md`
+7. `knowledge/tasks/timeline.md`
 
 当本次修改形成稳定结论、固定模式、已确认踩坑或重要设计取舍时，应回写到 `knowledge/`，而不是只留在对话历史中。
 不要把大段知识正文继续堆到 `AGENTS.md`；`AGENTS.md` 保持入口、约束和索引，细节放入知识库。

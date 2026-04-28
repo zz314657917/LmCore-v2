@@ -8,6 +8,8 @@ import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ItemGiveResult;
+import cc.mcstory.lmcore.api.ItemService;
 import cc.mcstory.lmcore.api.MessageService;
 import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
@@ -22,9 +24,12 @@ import cc.mcstory.lmcore.internal.DatabaseStatusFormatter;
 import cc.mcstory.lmcore.internal.LmCoreStatusFormatter;
 import cc.mcstory.lmcore.internal.logs.DefaultLogCleanupService;
 import cc.mcstory.lmcore.internal.logs.LogCleanupRunResult;
+import cc.mcstory.lmcore.internal.playerstate.PlayerStateTransferBarrierStatus;
+import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
@@ -32,6 +37,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
@@ -42,6 +48,7 @@ public final class LmCoreCommand implements TabExecutor {
     private final PlayerDirectoryService playerDirectory;
     private final DatabaseRegistryService databases;
     private final PlayerStateSyncService playerStates;
+    private final PlayerStateTransferBarrierStatus playerStateTransferBarrier;
     private final RedisEventService redis;
     private final AiService ai;
     private final ChatService chat;
@@ -49,6 +56,7 @@ public final class LmCoreCommand implements TabExecutor {
     private final EconomyService economy;
     private final PlaceholderService placeholders;
     private final CompatService compat;
+    private final ItemService items;
     private final MessageService messages;
     private final SchedulerService scheduler;
     private final DiagnosticsService diagnostics;
@@ -60,6 +68,7 @@ public final class LmCoreCommand implements TabExecutor {
                          PlayerDirectoryService playerDirectory,
                          DatabaseRegistryService databases,
                          PlayerStateSyncService playerStates,
+                         PlayerStateTransferBarrierStatus playerStateTransferBarrier,
                          RedisEventService redis,
                          AiService ai,
                          ChatService chat,
@@ -67,6 +76,7 @@ public final class LmCoreCommand implements TabExecutor {
                          EconomyService economy,
                          PlaceholderService placeholders,
                          CompatService compat,
+                         ItemService items,
                          MessageService messages,
                          SchedulerService scheduler,
                          DiagnosticsService diagnostics,
@@ -77,6 +87,7 @@ public final class LmCoreCommand implements TabExecutor {
         this.playerDirectory = playerDirectory;
         this.databases = databases;
         this.playerStates = playerStates;
+        this.playerStateTransferBarrier = playerStateTransferBarrier;
         this.redis = redis;
         this.ai = ai;
         this.chat = chat;
@@ -84,6 +95,7 @@ public final class LmCoreCommand implements TabExecutor {
         this.economy = economy;
         this.placeholders = placeholders;
         this.compat = compat;
+        this.items = items;
         this.messages = messages;
         this.scheduler = scheduler;
         this.diagnostics = diagnostics;
@@ -124,6 +136,14 @@ public final class LmCoreCommand implements TabExecutor {
             runCleanLogs(sender);
             return true;
         }
+        if ("playerstate".equals(sub)) {
+            runPlayerStateCommand(sender, args);
+            return true;
+        }
+        if ("item".equals(sub)) {
+            runItemCommand(sender, args);
+            return true;
+        }
         if ("testdb".equals(sub)) {
             runDatabaseTest(sender, args);
             return true;
@@ -143,7 +163,26 @@ public final class LmCoreCommand implements TabExecutor {
             return Collections.emptyList();
         }
         if (args.length == 1) {
-            return filter(Arrays.asList("status", "deps", "reload", "cleanlogs", "testdb", "testai", "help"), args[0]);
+            return filter(Arrays.asList("status", "deps", "reload", "cleanlogs", "playerstate", "item", "testdb", "testai", "help"), args[0]);
+        }
+        if (args.length == 2 && "item".equalsIgnoreCase(args[0])) {
+            return filter(Collections.singletonList("give"), args[1]);
+        }
+        if (args.length == 3 && "item".equalsIgnoreCase(args[0]) && "give".equalsIgnoreCase(args[1])) {
+            return filter(onlinePlayerNames(), args[2]);
+        }
+        if (args.length == 4 && "item".equalsIgnoreCase(args[0]) && "give".equalsIgnoreCase(args[1])) {
+            return filter(Arrays.asList("mm-", "ni-"), args[3]);
+        }
+        if (args.length == 2 && "playerstate".equalsIgnoreCase(args[0])) {
+            return filter(Arrays.asList("status", "transfers", "reaper", "schema"), args[1]);
+        }
+        if (args.length == 3 && "playerstate".equalsIgnoreCase(args[0]) && "reaper".equalsIgnoreCase(args[1])) {
+            return filter(Collections.singletonList("run"), args[2]);
+        }
+        if (args.length == 3 && "playerstate".equalsIgnoreCase(args[0])
+                && ("status".equalsIgnoreCase(args[1]) || "transfers".equalsIgnoreCase(args[1]))) {
+            return filter(onlinePlayerNames(), args[2]);
         }
         if (args.length == 2 && "testdb".equalsIgnoreCase(args[0])) {
             return filter(databases.configuredProfiles(), args[1]);
@@ -157,6 +196,10 @@ public final class LmCoreCommand implements TabExecutor {
         messages.send(sender, "&7/lmcore deps &f- 查看依赖诊断");
         messages.send(sender, "&7/lmcore reload &f- 重载配置");
         messages.send(sender, "&7/lmcore cleanlogs &f- 立即清理过期日志");
+        messages.send(sender, "&7/lmcore playerstate status <玩家|UUID> &f- 查看玩家状态诊断");
+        messages.send(sender, "&7/lmcore item give <玩家> <mm-|ni-表达式> &f- 发放外部物品库物品");
+        messages.send(sender, "&7/lmcore playerstate transfers <玩家|UUID> [数量] &f- 查看玩家 transfer intent");
+        messages.send(sender, "&7/lmcore playerstate reaper run &f- 手动标记过期 transfer intent");
         messages.send(sender, "&7/lmcore testdb [profile] &f- 测试默认库或指定库");
         messages.send(sender, "&7/lmcore testai <文本> &f- 测试 AI 请求");
     }
@@ -189,6 +232,10 @@ public final class LmCoreCommand implements TabExecutor {
                 "多服玩家状态会话、revision 与 flush 框架",
                 playerStates.statusLines()));
         sections.add(LmCoreStatusFormatter.section(
+                "玩家状态转服屏障",
+                "Waterfall 转服前的 source prepare 与代理确认屏障",
+                playerStateTransferBarrierLines()));
+        sections.add(LmCoreStatusFormatter.section(
                 "数据库",
                 "默认库和按插件拆分的连接状态",
                 DatabaseStatusFormatter.lines(databases)));
@@ -219,10 +266,24 @@ public final class LmCoreCommand implements TabExecutor {
         sections.add(LmCoreStatusFormatter.section(
                 "日志清理",
                 "服务端 logs 目录过期日志自动清理",
-                logCleanup.statusLines()));
+                logCleanupLines()));
         for (String line : LmCoreStatusFormatter.lines(sections)) {
             messages.send(sender, line);
         }
+    }
+
+    private List<String> playerStateTransferBarrierLines() {
+        if (playerStateTransferBarrier == null) {
+            return Collections.singletonList("详细状态: unavailable");
+        }
+        return playerStateTransferBarrier.statusLines();
+    }
+
+    private List<String> logCleanupLines() {
+        if (logCleanup == null) {
+            return Collections.singletonList("详细状态: unavailable");
+        }
+        return logCleanup.statusLines();
     }
 
     private void runCleanLogs(final CommandSender sender) {
@@ -253,6 +314,172 @@ public final class LmCoreCommand implements TabExecutor {
             return;
         }
         messages.sendPrefixed(sender, "&7已开始清理 logs 目录中的过期日志...");
+    }
+
+    private void runItemCommand(CommandSender sender, String[] args) {
+        if (args.length < 2 || !"give".equalsIgnoreCase(args[1])) {
+            sendItemHelp(sender);
+            return;
+        }
+        if (args.length < 4) {
+            messages.sendPrefixed(sender, "&e用法: /lmcore item give <玩家> <mm-|ni-表达式>");
+            return;
+        }
+        Player target = resolveOnlinePlayer(sender, args[2]);
+        if (target == null) {
+            messages.sendPrefixed(sender, "&c找不到在线玩家: " + args[2]);
+            return;
+        }
+        String expression = joinArgs(args, 3);
+        ItemGiveResult result = items.giveLibraryItem(target, expression);
+        if (!result.isSuccess()) {
+            messages.sendPrefixed(sender, "&c物品发放失败: " + result.getMessage());
+            messages.send(sender, "&7- &fprovider=" + result.getProvider().key()
+                    + ", expression=" + result.getExpression());
+            return;
+        }
+        messages.sendPrefixed(sender, "&a物品发放完成: provider=" + result.getProvider().key()
+                + ", id=" + result.getId()
+                + ", amount=" + result.getRequestedAmount()
+                + ", given=" + result.getGivenAmount()
+                + ", dropped=" + result.getDroppedAmount());
+    }
+
+    private void sendItemHelp(CommandSender sender) {
+        messages.send(sender, "&bLmCore 物品库命令:");
+        messages.send(sender, "&7/lmcore item give <玩家> mm-SkeletonKingSword*2");
+        messages.send(sender, "&7/lmcore item give <玩家> mm-SkeletonKingSword*{ri:1:4}");
+        messages.send(sender, "&7/lmcore item give <玩家> ni-物品ID::{\"key\":\"value\"}*2");
+    }
+
+    private void runPlayerStateCommand(final CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            sendPlayerStateHelp(sender);
+            return;
+        }
+        String action = args[1].toLowerCase(Locale.ENGLISH);
+        if ("status".equals(action)) {
+            if (args.length < 3) {
+                messages.sendPrefixed(sender, "&e用法: /lmcore playerstate status <玩家|UUID>");
+                return;
+            }
+            final UUID playerId = resolvePlayerId(args[2]);
+            if (playerId == null) {
+                messages.sendPrefixed(sender, "&c找不到在线玩家，或 UUID 格式不正确。");
+                return;
+            }
+            messages.sendPrefixed(sender, "&7正在查询玩家状态...");
+            scheduler.runAsync(plugin, new Runnable() {
+                @Override
+                public void run() {
+                    final List<String> lines;
+                    try {
+                        lines = playerStates.playerStatusLines(playerId);
+                    } catch (Exception exception) {
+                        sendPlayerStateAsyncError(sender, exception);
+                        return;
+                    }
+                    sendPlayerStateAsyncLines(sender, "&b玩家状态诊断 &7(" + playerId + ")", lines);
+                }
+            });
+            return;
+        }
+        if ("transfers".equals(action)) {
+            if (args.length < 3) {
+                messages.sendPrefixed(sender, "&e用法: /lmcore playerstate transfers <玩家|UUID> [数量]");
+                return;
+            }
+            final UUID playerId = resolvePlayerId(args[2]);
+            if (playerId == null) {
+                messages.sendPrefixed(sender, "&c找不到在线玩家，或 UUID 格式不正确。");
+                return;
+            }
+            final int limit = args.length >= 4 ? parsePositiveInt(args[3], 10) : 10;
+            messages.sendPrefixed(sender, "&7正在查询玩家 transfer intent...");
+            scheduler.runAsync(plugin, new Runnable() {
+                @Override
+                public void run() {
+                    final List<String> lines;
+                    try {
+                        lines = playerStates.playerTransferLines(playerId, limit);
+                    } catch (Exception exception) {
+                        sendPlayerStateAsyncError(sender, exception);
+                        return;
+                    }
+                    sendPlayerStateAsyncLines(sender, "&b玩家 transfer intent &7(" + playerId + ")", lines);
+                }
+            });
+            return;
+        }
+        if ("reaper".equals(action) && args.length >= 3 && "run".equalsIgnoreCase(args[2])) {
+            messages.sendPrefixed(sender, "&7正在执行 player-state transfer reaper...");
+            scheduler.runAsync(plugin, new Runnable() {
+                @Override
+                public void run() {
+                    final int expired;
+                    try {
+                        expired = playerStates.runTransferReaper();
+                    } catch (Exception exception) {
+                        sendPlayerStateAsyncError(sender, exception);
+                        return;
+                    }
+                    scheduler.runSync(plugin, new Runnable() {
+                        @Override
+                        public void run() {
+                            messages.sendPrefixed(sender, "&a已标记 " + expired + " 个过期 transfer intent。");
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        if ("schema".equals(action)) {
+            messages.sendPrefixed(sender, "&7正在检查 player-state schema...");
+            scheduler.runAsync(plugin, new Runnable() {
+                @Override
+                public void run() {
+                    final List<String> lines;
+                    try {
+                        lines = playerStates.schemaLines();
+                    } catch (Exception exception) {
+                        sendPlayerStateAsyncError(sender, exception);
+                        return;
+                    }
+                    sendPlayerStateAsyncLines(sender, "&b玩家状态 schema", lines);
+                }
+            });
+            return;
+        }
+        sendPlayerStateHelp(sender);
+    }
+
+    private void sendPlayerStateHelp(CommandSender sender) {
+        messages.send(sender, "&bLmCore 玩家状态命令:");
+        messages.send(sender, "&7/lmcore playerstate status <玩家|UUID> &f- 查看本地与数据库 session");
+        messages.send(sender, "&7/lmcore playerstate transfers <玩家|UUID> [数量] &f- 查看最近 transfer intent");
+        messages.send(sender, "&7/lmcore playerstate reaper run &f- 手动标记过期 transfer intent");
+        messages.send(sender, "&7/lmcore playerstate schema &f- 只读检查玩家状态协调表 schema");
+    }
+
+    private void sendPlayerStateAsyncLines(final CommandSender sender, final String title, final List<String> lines) {
+        scheduler.runSync(plugin, new Runnable() {
+            @Override
+            public void run() {
+                messages.send(sender, title);
+                for (String line : lines) {
+                    messages.send(sender, "&7- &f" + line);
+                }
+            }
+        });
+    }
+
+    private void sendPlayerStateAsyncError(final CommandSender sender, final Exception exception) {
+        scheduler.runSync(plugin, new Runnable() {
+            @Override
+            public void run() {
+                messages.sendPrefixed(sender, "&c玩家状态诊断失败: " + rootMessage(exception));
+            }
+        });
     }
 
     private void runDatabaseTest(CommandSender sender, String[] args) {
@@ -322,6 +549,67 @@ public final class LmCoreCommand implements TabExecutor {
             builder.append(value);
         }
         return builder.toString();
+    }
+
+    private Player resolveOnlinePlayer(CommandSender sender, String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        String target = value.trim();
+        if (sender instanceof Player) {
+            Player player = (Player) sender;
+            if (target.equalsIgnoreCase(player.getName()) || target.equalsIgnoreCase(player.getUniqueId().toString())) {
+                return player;
+            }
+        }
+        try {
+            Player exact = Bukkit.getPlayerExact(target);
+            if (exact != null) {
+                return exact;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            UUID uuid = UUID.fromString(target);
+            return Bukkit.getPlayer(uuid);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
+
+    private UUID resolvePlayerId(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value.trim());
+        } catch (IllegalArgumentException ignored) {
+        }
+        try {
+            Player player = Bukkit.getPlayerExact(value.trim());
+            return player == null ? null : player.getUniqueId();
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
+
+    private int parsePositiveInt(String value, int fallback) {
+        try {
+            int parsed = Integer.parseInt(value);
+            return parsed > 0 ? parsed : fallback;
+        } catch (NumberFormatException exception) {
+            return fallback;
+        }
+    }
+
+    private List<String> onlinePlayerNames() {
+        List<String> names = new ArrayList<String>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            names.add(player.getName());
+        }
+        return names;
     }
 
     private String rootMessage(Throwable throwable) {
