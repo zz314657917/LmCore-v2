@@ -6,6 +6,8 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.lang.reflect.Method;
+
 public final class LmCorePlaceholderExpansion extends PlaceholderExpansion {
     private final JavaPlugin plugin;
     private final PlaceholderService placeholderService;
@@ -40,6 +42,17 @@ public final class LmCorePlaceholderExpansion extends PlaceholderExpansion {
         return true;
     }
 
+    public void unregisterCompat() {
+        try {
+            Method unregister = PlaceholderExpansion.class.getMethod("unregister");
+            unregister.invoke(this);
+        } catch (NoSuchMethodException ignored) {
+            plugin.getLogger().fine("PlaceholderAPI does not expose PlaceholderExpansion.unregister(); skipping explicit unregister.");
+        } catch (Exception exception) {
+            plugin.getLogger().warning("LmCore PlaceholderAPI expansion unregister failed: " + rootMessage(exception));
+        }
+    }
+
     @Override
     public String onPlaceholderRequest(Player player, String params) {
         if (!placeholderService.isAvailable() || params == null) {
@@ -60,5 +73,13 @@ public final class LmCorePlaceholderExpansion extends PlaceholderExpansion {
             return serverIdentity.statusMessage();
         }
         return null;
+    }
+
+    private String rootMessage(Throwable throwable) {
+        Throwable current = throwable;
+        while (current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
     }
 }

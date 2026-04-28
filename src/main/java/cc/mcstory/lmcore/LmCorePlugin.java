@@ -98,6 +98,7 @@ public final class LmCorePlugin extends JavaPlugin {
                     service.economy(),
                     service.placeholders(),
                     service.compat(),
+                    service.items(),
                     service.messages(),
                     service.scheduler(),
                     service.diagnostics(),
@@ -124,7 +125,7 @@ public final class LmCorePlugin extends JavaPlugin {
         }
 
         if (placeholderExpansion != null) {
-            placeholderExpansion.unregister();
+            placeholderExpansion.unregisterCompat();
             placeholderExpansion = null;
         }
 

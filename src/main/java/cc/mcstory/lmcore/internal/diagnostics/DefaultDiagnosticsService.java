@@ -103,6 +103,14 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
         lines.add("PlayerPoints plugin: " + (playerPoints == null ? "missing" : playerPoints.getDescription().getVersion()));
         lines.add("PlayerPoints API: " + visible("org.black_ixx.playerpoints.PlayerPointsAPI"));
 
+        Plugin mythicMobs = Bukkit.getPluginManager().getPlugin("MythicMobs");
+        lines.add("MythicMobs plugin: " + (mythicMobs == null ? "missing" : mythicMobs.getDescription().getVersion()));
+        lines.add("MythicMobs item API: " + visibleFromPlugin(mythicMobs, "io.lumine.xikage.mythicmobs.MythicMobs"));
+
+        Plugin neigeItems = Bukkit.getPluginManager().getPlugin("NeigeItems");
+        lines.add("NeigeItems plugin: " + (neigeItems == null ? "missing" : neigeItems.getDescription().getVersion()));
+        lines.add("NeigeItems item API: " + visibleFromPlugin(neigeItems, "pers.neige.neigeitems.manager.ItemManager"));
+
         lines.add("Economy service: " + economy.statusMessage());
         lines.addAll(DatabaseStatusFormatter.lines(databases));
         lines.add("AI: " + ai.statusMessage());
@@ -132,6 +140,20 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
             return "visible, source=" + sourceOf(type);
         } catch (ClassNotFoundException e) {
             return "missing";
+        }
+    }
+
+    private String visibleFromPlugin(Plugin owner, String className) {
+        if (owner == null || !owner.isEnabled()) {
+            return "missing";
+        }
+        try {
+            Class<?> type = Class.forName(className, false, owner.getClass().getClassLoader());
+            return "visible, source=" + sourceOf(type);
+        } catch (ClassNotFoundException e) {
+            return "missing";
+        } catch (LinkageError error) {
+            return "incompatible: " + error.getClass().getSimpleName();
         }
     }
 

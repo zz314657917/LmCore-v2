@@ -15,6 +15,7 @@ LmCore 是 Lm 系列插件的公共依赖插件，目标环境为 Java 8、Spigo
 - `ChatService`：PlayerChat / Bukkit 聊天捕获适配
 - `EconomyService`：Vault / PlayerPoints / PlayerCurrency 统一支付
 - `PlaceholderService`：统一 PlaceholderAPI 解析
+- `ItemService`：统一 Bukkit 物品构建，并通过软依赖适配 MythicMobs / NeigeItems 物品库发放
 - `MessageService`、`PaginationService`、`FormatService`、`CompatService`
 
 ## 数据库配置模型
@@ -126,6 +127,26 @@ if (registration != null) {
 
 其中 `%lmcore_server_id%` 就是当前通过 Waterfall 桥接或本地 fallback 得到的统一服务器 ID。
 
+### ItemService 物品库表达式
+
+`ItemService` 支持解析并发放外部物品库表达式。MythicMobs 和 NeigeItems 都是软依赖；依赖缺失、API 不兼容或物品 ID 不存在时会返回失败结果，不会禁用 LmCore。
+
+```java
+ItemService items = LmCoreApi.require().items();
+ItemGiveResult result = items.giveLibraryItem(player, "mm-SkeletonKingSword*2");
+ItemGiveResult random = items.giveLibraryItem(player, "mm-SkeletonKingSword*{ri:1:4}");
+ItemGiveResult neige = items.giveLibraryItem(player, "ni-item_id::{\"level\":\"1\"}*2");
+```
+
+表达式规则：
+
+- `mm-<id>`：从 MythicMobs 生成物品，例如 `mm-SkeletonKingSword*5`
+- `ni-<id>`：从 NeigeItems 生成物品，例如 `ni-example::{\"key\":\"value\"}*2`
+- 数量后缀只识别表达式末尾的 `*5` 或 `*{ri:1:4}`
+- `ri` 两端包含，`min/max` 必须为正整数且 `min <= max`
+- 默认数量为 `1`，单次最终数量上限为 `2304`
+- `ni-` 的 `::` 后半段会原样传给 NeigeItems；`mm-` 不支持 `::` 参数
+
 ## Waterfall 子服名桥接
 
 如果不想在每个业务插件里单独维护 `server.id`，可以让所有插件统一调用：
@@ -236,6 +257,9 @@ powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps
 /lmcore playerstate status <玩家|UUID>
 /lmcore playerstate transfers <玩家|UUID> [数量]
 /lmcore playerstate reaper run
+/lmcore item give <玩家> mm-SkeletonKingSword*2
+/lmcore item give <玩家> mm-SkeletonKingSword*{ri:1:4}
+/lmcore item give <玩家> ni-item_id::{"key":"value"}*2
 /lmcore testdb
 /lmcore testdb LmAuditWatch
 /lmcore testai 你好
@@ -278,7 +302,7 @@ F:/minecraft/server/paper-1.12.2/plugins/LmCore.jar
 - Java 8
 - Bukkit/Spigot/Paper/CatServer 1.12.2
 - PlaceholderAPI 为硬依赖
-- PlayerChat、PlayerCurrency、Vault、PlayerPoints 为可选依赖
+- PlayerChat、PlayerCurrency、Vault、PlayerPoints、MythicMobs、NeigeItems 为可选依赖
 - 默认优先使用服务器现有的 `com.mysql.jdbc.Driver`，也支持 `com.mysql.cj.jdbc.Driver`
 
 ## 补充：日志清理与配置补全
