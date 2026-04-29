@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: lmcore-v2-runtime-smoke-verified
+status: runtime-execution-module-package-verified
 last_verified: 2026-04-29
 ---
 
@@ -19,16 +19,19 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 多 handle 并存：同一玩家 `zzzderk` 在 `cell-02 -> cell-03` 同时启用 `LMMasterLoot/masterloot-player-state` 与 `LmSkinWardrobe/skin-wardrobe-player-data`，验证 transfer、READY、dirty 和数据库证据互不干扰。
 - `LMMasterLoot` 双服 claimed 并发：source 玩家 `zzzderk` 与 target 玩家 `zzztarget` 分别在 `cell-02` / `cell-03` 近同时点击同一个 `global-limit: 1` 奖励，最终 `claimed_count=1`、`win_records_summary=1`、两个玩家抽奖次数合计为 `1`。
 
-同时，本轮新增 `LmCore` runtime 规则计算与显式动作执行边界，作为下游插件共享的只读表达式、条件判断、经济/物品动作执行基础设施。
+同时，本轮新增 `LmCore` runtime 规则计算与显式动作执行边界，作为下游插件共享的只读表达式、条件判断、经济/物品动作和玩家可见反馈执行基础设施。
 
 # 本次已完成
 
 - 新增 `ExpressionService` / `RuleService` / `ActionService` 公共 API：表达式和规则只读，动作必须由业务插件显式执行。
+- 新增 `CostService` / `RewardService` 公共 API：业务插件首选通过 `CostService.validate/charge` 做经济消耗，通过 `RewardService.validate/grant` 做经济/物品奖励；当前实现委托底层 `ActionService`。
+- 新增 `ExecutionService` 公共 API：业务插件可显式执行 `message`、`broadcast`、`actionBar`、`title`、`sound`、`closeInventory`，请求同样要求 `source / reason / traceId`；`validate` 不产生副作用，`execute` 才发送消息、播放声音或关闭 GUI。
 - 新增 `internal/runtime` 默认实现：支持 `formula`、`min/max`、`randomInt/randomDouble`、`weight`、`date/timestamp`、`papi`、`permission`、`balance`、`has`。
 - `ExpressionResult` 保留外部调用的原始表达式；`ActionService.validate` 不产生副作用；`execute` 会在校验通过后执行经济/物品动作，并按最终解析出的经济金额再次校验正数和余额，后续步骤失败时对已完成的经济扣款做 best-effort 退款。
 - `/lmcore runtime eval <玩家> <表达式>` 已作为只读诊断入口接入；`/lmcore status` 和 diagnostics 会输出 runtime 状态。
 - `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 runtime eval 纳入真实 test-cell 诊断 smoke；脚本会临时给 bot 玩家写入 `ops.json` 并通过 snapshot 恢复，避免管理员诊断命令因权限不足误判。
-- `README.md`、`src/main/resources/config.yml`、`knowledge/05-current-focus.md` 已同步“表达式无副作用、动作显式执行”的边界。
+- `README.md`、`src/main/resources/config.yml`、`knowledge/05-current-focus.md` 已同步“表达式无副作用、消耗/奖励/动作显式执行”的边界。
+- `Lmshop` 已作为首个下游 runtime 接入样本：购买成交扣款从直接 `EconomyService.withdraw(...)` 迁移到 `CostService.charge(...)`，并通过 `PurchaseCostCharger` / `LmCorePurchaseCostCharger` 保持业务边界。
 - 新增 `scripts/Invoke-PlayerStateV2LmWikiBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2LmWikiBcHook.ps1`，把 `LmWiki` 作为首个真实业务多服 smoke 场景。
 - 扩展 `F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/Run-TestCellBcSmoke.ps1`：支持 before/after transfer hook、外部 prepare/restore 复用，以及 helper jar 清理等待/重试。
 - `LMMasterLoot` 仓库新增并跑通 `Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1` / hook：`cell-04 -> cell-03`，source 抽中 `BC_LIMITED_REWARD`，target 可见 `draw_count=1`，二次尝试后 `claimed_count=1`。
@@ -38,6 +41,8 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 修复 `DefaultPlayerStateSyncService` 的保存契约缺陷：`saveNow()` / `prepareTransferNow()` 在保存过程中如果业务再次 `setSnapshot()`，提交旧 snapshot 后不再无条件清掉 dirty，而是按 `entry.snapshot != snapshot` 保留下一次保存需求。
 - `LMMasterLoot` concurrent claimed smoke 已通过真实双服双玩家近同时点击；该专项同时验证了 LmCore PlayerState 在并发抽奖、target release 与 source transfer 后没有吞掉 dirty。
 - 支持 `LmSquad` 1.20.1 / Arclight smoke 时，修复 `DefaultCompatService` 对 `Material.matchMaterial(...)` 的空值/旧材质名兼容：Arclight 1.20.1 对旧材质名可能直接抛 NPE，现在会安全回退到 fallback。
+- 新增 `knowledge/11-runtime-extension-contract.md` 和 `knowledge/12-runtime-execution-module.md`：自定义变量继续走 `ExpressionService.registerProvider(...)`；内置 `ExecutionService` 只做安全玩家可见动作；任意 console/op/command/chat/kick/stp/delay 默认不开放。
+- 本轮继续收口 `Lmshop` Sprint 2：`cell-02` 曾阻塞在 BlackBoxPro action relay；随后使用 `cell-05` 重跑，relay 健康、分类 PAPI token parse 无副作用、Vault 实付、`player_currency:gold` 实付、PlayerPoints 余额不足失败和重复 token 拒绝均有运行态证据。测试后已恢复临时 jar/config/SQLite/DB 记录并释放 `cell-05`。
 
 # 已确认事实
 
@@ -60,27 +65,46 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `LMMasterLoot` 已覆盖转服后二次尝试不超发和两个后端近同时点击不超发；尚未做多轮 / 更多玩家 / 长时间 claimed 压测。
 - `SkinWardrobe` 已覆盖命令驱动的跨服装备状态恢复；Germ GUI 跨服打开后的预览截图和变体按钮 hit-test 仍是后续专项。
 - `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
+- runtime 第三阶段已开放安全 `ExecutionService` v1，但尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider 和异步 delay 编排。
+- `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；真实 Germ 坐标点击和发货命令内部成功判定尚未关闭。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
 - 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
 
 # 当前结论
 
-PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，可以开始选择首个下游插件接入表达式/规则/显式动作边界。
+PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP；第三阶段正在新增安全 `ExecutionService`，默认仍不开放任意命令执行。`Lmshop` 首个下游接入已完成代码和智能商城 `player_points` 运行态补测，但 Sprint 2 仍是 partial pass，不能标 done。
 
 # 下一步
 
-1. 如果继续 runtime 计划，优先选 `Lmshop` 做首个下游接入：GUI/预览只用 `ExpressionService` / `RuleService`，购买确认才调用 `ActionService.execute`。
-2. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
-3. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
-4. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
-5. 单独复核 `DefaultPlayerStateSyncServiceTest.releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 的时序稳定性，避免偶发失败影响后续自动 smoke。
-6. 如继续找下一批 V2 接入对象，优先从任务进度、等级、解锁、统计值这类玩家个人 snapshot 插件筛选；不要把“需要数据库”的插件自动列为 PlayerState 候选。
+1. 如果继续 runtime 计划，优先收口 `Lmshop` Sprint 2 的真实 Germ 点击验收：决定人工可视点击一次，或增强 BlackBoxPro Germ 点击能力后重测。支付矩阵已不再是当前阻塞。
+2. 选择一个下游先接 `ExecutionService` 做真实成交/开奖/任务完成反馈；优先候选是 `Lmshop` 购买成功提示或 `LMMasterLoot` 稀有奖励公告。
+3. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
+4. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
+5. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
+6. 单独复核 `DefaultPlayerStateSyncServiceTest.releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 的时序稳定性，避免偶发失败影响后续自动 smoke。
+7. 如继续找下一批 V2 接入对象，优先从任务进度、等级、解锁、统计值这类玩家个人 snapshot 插件筛选；不要把“需要数据库”的插件自动列为 PlayerState 候选。
 
 # 验证记录
 
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，4 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 无玩家上下文发送给在线玩家、`[console]` 解析后 validate 明确失败且无副作用。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，99 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，99 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
 - `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultCostAndRewardServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，18 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，95 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，95 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2`: 新增 `knowledge/11-runtime-extension-contract.md`，本轮为文档合同变更，未新增 runtime 第三阶段代码。
+- `F:/mcplugins/LmCore-v2`: `scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-04 -SkipBuild -Json` 通过，`ok=true`；`lmcore status`、`lmcore playerstate schema`、`lmcore runtime eval zzzderk {formula:100+20}` 三个命令均通过，runtime eval 返回 `value=120`，cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
+- `F:/mcplugins/Lmshop` closeout 复测尝试：`cell-02` 临时同步当前 `LmCore.jar` / `LmShopBridge.jar`、临时调整 `PlayerCurrency` 和商城测试配置后，服务端启动到 `LmCore runtime: costs=enabled, rewards=enabled` 且 economy providers 为 `[vault, player_points, player_currency]`；随后 BlackBoxPro `query_player_state` relay 超时，脚本在进入 PAPI/payment 命令前超时。已 stop + restore + release，端口 `25575/38090/38091` 无监听。
+- `F:/mcplugins/Lmshop` relay 探针：在不改文件的情况下执行 `Invoke-TestCell.ps1 -Mode ensure -CellId cell-02 -SkipRelayCheck` 后，`chat_command` / `query_chat_history` 探针仍超时；已 stop + release，端口 `25575/38090/38091` 无监听。
+- `F:/mcplugins/Lmshop` `cell-05` closeout retest：relay `query_player_state` / `chat_command` / `query_chat_history` 均通过；`/papi parse zzzderk %lmshop_category_slot_1_payment_2_buy_token%` 返回 token 且订单仍为 0；Vault 实付生成 `#1 [DELIVERY_DISPATCHED] category / quantum_solar / vault 10` 且 `money` 余额 `100 -> 90`；`player_currency:gold` 实付生成 `#2 [DELIVERY_DISPATCHED] category / quantum_solar / player_currency:gold 5` 且 `gold` 余额 `100 -> 95`；PlayerPoints 为 0 时购买 slot2 返回“余额不足”，订单仍只有两条成功派发记录；重复 gold token 被拒且订单数量不变。
+- `F:/mcplugins/Lmshop` `cell-05` cleanup：已 stop + release，`25605/38120/38121` 无监听；临时 active `LmShopBridge.jar` 已删除，`LmCore/config.yml`、`LmShopBridge` 数据目录、PlayerCurrency/PlayerPoints SQLite、`ops.json` 均恢复；本轮本地 dev DB 生成的 Lmshop 测试订单 `#1/#2` 已删除。
+- `F:/mcplugins/Lmshop`: `mvn -Dtest=LmCorePurchaseCostChargerTest,ShopPurchaseServiceTest test` 通过，14 tests。
+- `F:/mcplugins/Lmshop`: `mvn test` 通过，48 tests。
+- `F:/mcplugins/Lmshop`: `mvn package -DskipTests` 通过，并复制 `LmShopBridge.jar` 到本地 Paper 插件目录。
+- `F:/mcplugins/Lmshop` CostService 运行态补测：`cell-01` 同步当前 `LmCore.jar` / `LmShopBridge.jar` 和 `offers/solar.yml` 后，`/lmshop smart buy 1 <token>` 新增订单 `#7 [DELIVERY_DISPATCHED] smart / solar_pack / player_points 50`；重复 token 被拒且最新订单仍为 `#7`；测试后 `cell-01` 已 stop + release，`25570/38080/38081` 无监听。
 - `F:/mcplugins/LmCore-v2/scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-01 -SkipBuild -Json`: 通过，`ok=true`；`lmcore status`、`lmcore playerstate schema`、`lmcore runtime eval zzzderk {formula:100+20}` 三个命令均通过，runtime 断言命中 `original={formula:100+20}` 与 `value=120`；cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，70 tests。
 - `F:/mcplugins/LmCore-v2/waterfall-bridge`: `mvn package` 通过，10 tests。

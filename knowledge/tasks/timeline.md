@@ -5,6 +5,48 @@ repo: LmCore-v2
 last_verified: 2026-04-29
 ---
 
+## 2026-04-29 21:40 +08:00 - Runtime ExecutionService 安全执行模块
+
+- 当前阶段：`codex/lmcore-execution-module` 分支新增 LmCore runtime 第三阶段安全执行模块。
+- 本段重点：不复刻 LegendCore 任意命令模型，只把玩家可见反馈动作做成显式、可校验、可追踪的公共服务。
+- 已完成：新增 `ExecutionService`、`ExecutionRequest`、`ExecutionStep`、`ExecutionResult`、`ExecutionStepResult` 和 `DefaultExecutionService`；注册到 Bukkit Services 与 `LmCoreApi.execution()`；diagnostics、reload status、`config.yml` 默认项、README 和知识库已同步。
+- 关键决策：v1 只支持 `message`、`broadcast`、`actionBar`、`title`、`sound`、`closeInventory`；`[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[stp]`、`[delay]` 解析后作为 unsupported，在 validate 阶段明确失败。
+- 验证记录：`mvn "-Dtest=DefaultExecutionServiceTest" test` 通过 4 tests；`mvn test` 通过 99 tests；`mvn package` 通过 99 tests 并复制 `LmCore.jar` 到本地 Paper 插件目录。
+- 遗留问题：尚未做 test-cell 运行态执行命令，因为当前没有暴露管理员执行入口；后续应由 Lmshop、LMMasterLoot、VIP、任务或通行证等下游插件在真实成交/领奖链路里验收。
+- 下一步：优先评估哪个下游先接 `ExecutionService` 做成交/开奖反馈；命令、权限组、经验、delay 编排如要开放，需要另开合同和验收矩阵。
+
+## 2026-04-29 16:50 +08:00 - Lmshop 支付矩阵通过，剩余 Germ 真实点击
+
+- 当前阶段：`LmCore-v2` runtime 第三阶段仍保持设计合同状态；`Lmshop` Sprint 2 仍是 partial pass，不能标记为 done。
+- 本段重点：使用 `cell-05` 绕过前一轮 `cell-02` action relay 超时后，补齐分类 PAPI 与支付矩阵运行态证据；不继续扩展 runtime 代码。
+- 已完成：`cell-05` relay `query_player_state` / `chat_command` / `query_chat_history` 均通过；`/lmcore runtime eval zzzderk {formula:100+20}` 返回 `value=120`；分类 PAPI token parse 不产生订单或扣款。
+- 关键决策：命令发货继续留在 `Lmshop` 本地 dispatcher，`LmCore-v2` runtime v1 不纳入任意控制台命令奖励；第三阶段仍只维护 `knowledge/11-runtime-extension-contract.md` 合同。
+- 验证记录：Vault 实付生成 `#1 [DELIVERY_DISPATCHED] category / quantum_solar / vault 10` 且 `money` 余额 `100 -> 90`；`player_currency:gold` 实付生成 `#2 [DELIVERY_DISPATCHED] category / quantum_solar / player_currency:gold 5` 且 `gold` 余额 `100 -> 95`；PlayerPoints 为 `0` 时购买 slot2 返回“余额不足”且没有新增成功订单；重复 gold token 被拒且订单数量不变。
+- 清理记录：`cell-05` 已 stop + release，端口 `25605/38120/38121` 无监听；临时 jar、`LmCore/config.yml`、`LmShopBridge` 数据目录、`PlayerCurrency` / `PlayerPoints` SQLite、`ops.json` 均已恢复；本轮本地 dev DB 订单 `#1/#2` 已删除，`lmshop_order` 与 `lmshop_limit_counter` 计数为 0。
+- 遗留问题：真实 Germ 坐标点击仍未验收；示例发货命令内部成功仍不能由 `Bukkit.dispatchCommand` 证明，只能证明命令已派发。
+- 下一步：优先做一次人工可视 Germ 点击验收，或增强 BlackBoxPro Germ hit-test 后重测；该证据补齐前不要把 `Lmshop` Sprint 2 写成 done。
+
+## 2026-04-29 15:45 +08:00 - Runtime 第三阶段合同与 Lmshop QA 阻塞收口
+
+- 当前阶段：`LmCore-v2` runtime 第三阶段先落设计合同，`Lmshop` Sprint 2 仍保持 partial pass。
+- 本段重点：按“先关闭已接入链路，再扩 runtime 能力”执行，但不把未覆盖项写成 done。
+- 已完成：新增 `knowledge/11-runtime-extension-contract.md`，明确自定义变量继续走 `ExpressionService.registerProvider(...)`，自定义动作必须是显式 action provider，且要求 `source / reason / traceId`；默认不开放任意控制台命令、JavaScript、`setBlock`、`dropItem`。
+- Lmshop 复测尝试：`cell-02` 临时部署当前 `LmCore.jar` / `LmShopBridge.jar`，并临时准备 `PlayerCurrency`、OP 和测试商城配置；服务端能启动到 `LmCore runtime` 与 economy providers 可见，但 BlackBoxPro action relay 在 `query_player_state` 阶段超时，未进入 PAPI/payment 业务命令。
+- relay 探针：随后用 `ensure -SkipRelayCheck` 做不改文件短探针，`chat_command` / `query_chat_history` 仍超时，说明本轮阻塞在 test-cell action 链路，不是已确认的 Lmshop 业务失败。
+- 验证记录：`mvn test` 通过 95 tests；`mvn package` 通过 95 tests；`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-04 -SkipBuild -Json` 通过，`/lmcore runtime eval zzzderk {formula:100+20}` 返回 `value=120`，cleanup 显示 restore、stop、release 均成功。
+- 清理记录：两轮 `cell-02` 都已 stop + release；第一轮已按备份恢复 jar、`PlayerCurrency` / `PlayerPoints` 数据、`ops.json` 和临时 Germ 文件；本轮 release 后曾确认端口 `25575/38090/38091` 均无监听。最终总复查时 `cell-02` 已被其他 owner 重新租用，`38090` 监听不属于本轮残留；`cell-04` 诊断 smoke 已 release，端口 `25595/38110/38111` 均无监听。
+- 遗留问题：`Lmshop` 分类 PAPI token、Vault 实付、`player_currency:gold` 实付、PlayerPoints 余额不足和真实 Germ 点击仍未覆盖；下一步先修复或绕过 action relay，再继续支付矩阵。
+
+## 2026-04-29 14:35 +08:00 - Runtime 近期重点归档与剩余项
+
+- 当前阶段：`LmCore-v2` runtime 第一阶段已落地，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP，并已用 `Lmshop` 做首个下游成交扣款接入样本。
+- 本段重点：表达式/规则保持只读；经济消耗和奖励通过显式服务执行；下游 GUI、PAPI、token 渲染不得触发扣款、发货或物品发放。
+- 已完成：`ExpressionService` / `RuleService` / `ActionService` 已注册并接入 `/lmcore runtime eval`、status 和 diagnostics；`CostService` 支持 Vault / PlayerPoints / PlayerCurrency 消耗；`RewardService` 支持经济发放和 `ItemService` 外部物品库奖励；`Lmshop` 购买成交已迁移到 `CostService.charge(...)`。
+- 关键决策：命令发货仍留在业务插件本地 dispatcher，不把任意控制台命令塞进 LmCore runtime v1；订单、销量、限购、购买 token 继续由业务数据库/业务服务负责，不迁入 PlayerState V2。
+- 验证记录：`LmCore-v2 mvn test` 通过 95 tests，`mvn package` 通过并复制 `LmCore.jar`；test-cell runtime eval smoke 通过；`Lmshop mvn test` 通过 48 tests，智能商城 `player_points` 通过 `CostService` 成交并生成 `DELIVERY_DISPATCHED` 订单，重复 token 被拒。
+- 遗留问题：命令奖励、权限组、经验奖励、自定义动作注册尚未开放；`Lmshop` 真实 Germ 坐标点击、分类 PAPI token 运行态复测、Vault 实付、`player_currency:<type>` 实付、PlayerPoints 余额不足失败和发货命令内部成功判定仍未关闭。
+- 下一步：先决定 `Lmshop` Sprint 2 用人工 Germ 点击验收还是增强 BlackBoxPro Germ 点击能力；随后补 Vault / PlayerCurrency / 余额不足支付矩阵，再设计第三阶段扩展接口和动作注册边界。
+
 ## 2026-04-29 12:03 +08:00 - Runtime test-cell 诊断 smoke 通过
 
 - 当前阶段：`codex/legendcore` 已合并到 `main`，runtime 公共底座进入真实 test-cell 诊断验证。
@@ -13,6 +55,15 @@ last_verified: 2026-04-29
 - 验证记录：`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-01 -SkipBuild -Json` 通过，`ok=true`；`lmcore runtime eval zzzderk {formula:100+20}` 命中 `original={formula:100+20}` 与 `value=120`。
 - 收尾记录：`cell-01` 无租约，`25570/38080/38081` 无监听，`ops.json=[]` 已恢复；脚本 cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
 - 下一步：优先把 `Lmshop` 作为首个下游 runtime 接入样本，确保 GUI/预览只读、购买确认才调用 `ActionService.execute`。
+
+## 2026-04-29 12:50 +08:00 - CostService / RewardService 首版接入
+
+- 当前阶段：runtime 第二阶段从底层 `ActionService` 向业务语义 API 过渡。
+- 本段重点：新增 `CostService` / `RewardService` 及 `CostRequest`、`CostStep`、`RewardRequest`、`RewardStep`，业务插件可用 `validate` 做无副作用预检，用 `charge` / `grant` 做显式执行。
+- 已完成：`CostService` 支持 Vault / PlayerPoints / PlayerCurrency 消耗；`RewardService` 支持经济发放和 `ItemService` 外部物品库奖励；两者均要求 `source / reason / traceId`，并委托底层 `ActionService` 复用校验、trace reason、经济余额校验和 best-effort 退款逻辑。
+- 接入记录：`LmCoreApi.costs()` / `LmCoreApi.rewards()` 已外放；`LmCorePlugin` 已注册 Bukkit service；diagnostics 和 reload status 会输出 runtime costs/rewards 状态。
+- 未做范围：命令奖励、权限组、经验、`setBlock`、`dropItem`、任意 JavaScript 和自定义动作注册仍未开放。
+- 验证记录：`mvn "-Dtest=DefaultCostAndRewardServiceTest" test` 通过 2 tests；`mvn "-Dtest=DefaultCostAndRewardServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过 18 tests；`mvn test` 通过 95 tests；`mvn package` 通过 95 tests 并复制 `LmCore.jar` 到本地 Paper 插件目录。
 
 ## 2026-04-28 19:55 +08:00 - ItemService 物品库兼容 MM/NI
 

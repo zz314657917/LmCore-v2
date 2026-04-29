@@ -117,8 +117,11 @@ runtime:
     # 单段待渲染文本或表达式最大长度。
     max-text-length: 4096
   actions:
-    # 动作执行失败时是否写入日志；动作只能由业务插件显式调用，不会被 PAPI 或 GUI 预览触发。
+    # 动作/消耗/奖励执行失败时是否写入日志；只能由业务插件显式调用，不会被 PAPI 或 GUI 预览触发。
     log-failure: true
+  execution:
+    # 显式执行模块，只开放安全的玩家可见动作；不包含 console/op/任意 command。
+    enabled: true
 
 placeholder:
   # PlaceholderAPI 是 LmCore 的硬依赖，这里只控制是否对外提供解析服务。

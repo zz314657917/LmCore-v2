@@ -5,10 +5,12 @@ import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.ConfigService;
+import cc.mcstory.lmcore.api.CostService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExecutionService;
 import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.FormatService;
 import cc.mcstory.lmcore.api.ItemService;
@@ -21,6 +23,7 @@ import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.ReloadResult;
+import cc.mcstory.lmcore.api.RewardService;
 import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
@@ -46,7 +49,10 @@ import cc.mcstory.lmcore.internal.playerdirectory.DefaultPlayerDirectoryService;
 import cc.mcstory.lmcore.internal.logs.DefaultLogCleanupService;
 import cc.mcstory.lmcore.internal.redis.DefaultRedisEventService;
 import cc.mcstory.lmcore.internal.runtime.DefaultActionService;
+import cc.mcstory.lmcore.internal.runtime.DefaultCostService;
+import cc.mcstory.lmcore.internal.runtime.DefaultExecutionService;
 import cc.mcstory.lmcore.internal.runtime.DefaultExpressionService;
+import cc.mcstory.lmcore.internal.runtime.DefaultRewardService;
 import cc.mcstory.lmcore.internal.runtime.DefaultRuleService;
 import cc.mcstory.lmcore.internal.scheduler.DefaultSchedulerService;
 import cc.mcstory.lmcore.internal.server.DefaultServerIdentityService;
@@ -83,6 +89,9 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
     private final DefaultExpressionService expressions;
     private final DefaultRuleService rules;
     private final DefaultActionService actions;
+    private final DefaultCostService costs;
+    private final DefaultRewardService rewards;
+    private final DefaultExecutionService execution;
     private volatile long playerStateDisconnectReleaseTimeoutMillis = 5000L;
 
     public LmCoreServiceImpl(JavaPlugin plugin) {
@@ -101,6 +110,9 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         this.expressions = new DefaultExpressionService(economy, placeholders);
         this.rules = new DefaultRuleService(expressions);
         this.actions = new DefaultActionService(expressions, economy, items, plugin.getLogger(), true);
+        this.costs = new DefaultCostService(actions);
+        this.rewards = new DefaultRewardService(actions);
+        this.execution = new DefaultExecutionService(expressions, messages, compat);
         this.format = new DefaultFormatService();
         this.pagination = new DefaultPaginationService();
         this.configs = new DefaultConfigService();
@@ -123,6 +135,9 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
                 expressions,
                 rules,
                 actions,
+                costs,
+                rewards,
+                execution,
                 ai,
                 chat,
                 compat
@@ -195,6 +210,18 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
     public ActionService actions() {
         return actions;
+    }
+
+    public CostService costs() {
+        return costs;
+    }
+
+    public RewardService rewards() {
+        return rewards;
+    }
+
+    public ExecutionService execution() {
+        return execution;
     }
 
     public PlaceholderService placeholders() {
@@ -301,9 +328,13 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
         expressions.reload(config);
         actions.configure(config.getBoolean("runtime.actions.log-failure", true));
+        execution.configure(config.getBoolean("runtime.execution.enabled", true));
         result.add("runtime: expressions=" + expressions.statusMessage()
                 + ", rules=" + rules.statusMessage()
-                + ", actions=" + actions.statusMessage());
+                + ", actions=" + actions.statusMessage()
+                + ", costs=" + costs.statusMessage()
+                + ", rewards=" + rewards.statusMessage()
+                + ", execution=" + execution.statusMessage());
 
         logCleanup.reload(config);
         result.add("log-cleanup: " + logCleanup.statusMessage());

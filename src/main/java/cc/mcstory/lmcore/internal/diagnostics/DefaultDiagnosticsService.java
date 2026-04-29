@@ -4,15 +4,18 @@ import cc.mcstory.lmcore.api.AiService;
 import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
+import cc.mcstory.lmcore.api.CostService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExecutionService;
 import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
+import cc.mcstory.lmcore.api.RewardService;
 import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.internal.DatabaseStatusFormatter;
@@ -40,6 +43,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
     private final ExpressionService expressions;
     private final RuleService rules;
     private final ActionService actions;
+    private final CostService costs;
+    private final RewardService rewards;
+    private final ExecutionService execution;
     private final AiService ai;
     private final ChatService chat;
     private final CompatService compat;
@@ -56,6 +62,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
                                      ExpressionService expressions,
                                      RuleService rules,
                                      ActionService actions,
+                                     CostService costs,
+                                     RewardService rewards,
+                                     ExecutionService execution,
                                      AiService ai,
                                      ChatService chat,
                                      CompatService compat) {
@@ -71,6 +80,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
         this.expressions = expressions;
         this.rules = rules;
         this.actions = actions;
+        this.costs = costs;
+        this.rewards = rewards;
+        this.execution = execution;
         this.ai = ai;
         this.chat = chat;
         this.compat = compat;
@@ -127,6 +139,9 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
         lines.add("Runtime expressions: " + expressions.statusMessage());
         lines.add("Runtime rules: " + rules.statusMessage());
         lines.add("Runtime actions: " + actions.statusMessage());
+        lines.add("Runtime costs: " + costs.statusMessage());
+        lines.add("Runtime rewards: " + rewards.statusMessage());
+        lines.add("Runtime execution: " + execution.statusMessage());
         lines.addAll(DatabaseStatusFormatter.lines(databases));
         lines.add("AI: " + ai.statusMessage());
         lines.add("Chat: " + chat.statusMessage());
@@ -142,6 +157,7 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
                 + ", player-currency=" + playerCurrency.statusMessage()
                 + ", economy=" + economy.statusMessage()
                 + ", runtime=" + expressions.statusMessage()
+                + ", execution=" + execution.statusMessage()
                 + ", placeholder=" + placeholders.statusMessage()
                 + ", compat=" + compat.statusMessage()
                 + ", player-directory=" + playerDirectory.statusMessage()

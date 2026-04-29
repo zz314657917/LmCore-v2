@@ -119,7 +119,7 @@ ItemGiveResult neige = items.giveLibraryItem(player, "ni-item_id::{\"level\":\"1
 
 ### Runtime 规则计算 API
 
-`ExpressionService` 只做只读计算和文本渲染，不会扣款、发物品、执行命令或修改世界。GUI、PAPI、预览文本和条件说明只能调用表达式/规则层；真实扣款或发奖必须由业务插件显式调用 `ActionService.execute(...)`。
+`ExpressionService` 只做只读计算和文本渲染，不会扣款、发物品、执行命令或修改世界。GUI、PAPI、预览文本和条件说明只能调用表达式/规则层；真实扣款或发奖必须由业务插件显式调用 `CostService.charge(...)`、`RewardService.grant(...)` 或底层 `ActionService.execute(...)`。
 
 ```java
 ExpressionService expressions = LmCoreApi.expressions();
@@ -139,11 +139,57 @@ ExpressionResult balance = expressions.evaluate(context, "{balance:player_curren
 - `papi`、`permission`
 - `balance`、`has`
 
-`ActionService` 第一版只开放明确动作：
+第二阶段已新增 `CostService` / `RewardService` 作为业务插件首选入口：
+
+```java
+ActionResult paid = LmCoreApi.costs().charge(context, CostRequest.of(
+        "lmshop",
+        "buy",
+        orderTraceId,
+        Collections.singletonList(CostStep.withdraw(CurrencyRef.playerPoints(), "{formula:price}"))
+));
+
+ActionResult rewarded = LmCoreApi.rewards().grant(context, RewardRequest.of(
+        "lmloot",
+        "draw",
+        drawTraceId,
+        Arrays.asList(
+                RewardStep.deposit(CurrencyRef.vault(), "100"),
+                RewardStep.giveItem("mm-SkeletonKingSword*1")
+        )
+));
+```
+
+`CostService` / `RewardService` 当前由 `ActionService` 托管执行，因此继续继承 `validate` 无副作用、`charge/grant` 必须带 `source / reason / traceId` 的边界。`ActionService` 第一版只开放明确动作：
 - Vault / PlayerPoints / PlayerCurrency 消耗和发放
 - `ItemService` 外部物品库奖励
 
-不支持把 `setBlock`、`dropItem`、任意 JavaScript、控制台命令塞进表达式；这类能力如果后续需要，应继续作为显式动作扩展。
+第三阶段新增 `ExecutionService`，用于业务插件显式执行玩家可见动作。它可以复用表达式渲染，但只会在业务插件调用 `execute(...)` 时产生副作用；`validate(...)` 仍然只做渲染和可执行性检查。
+
+```java
+ExecutionResult result = LmCoreApi.execution().execute(context, ExecutionRequest.of(
+        "lmshop",
+        "purchase-notice",
+        orderTraceId,
+        Arrays.asList(
+                ExecutionStep.message("&a购买成功：{item_name}"),
+                ExecutionStep.actionBar("&e余额已更新"),
+                ExecutionStep.sound("ENTITY_PLAYER_LEVELUP", "1.0", "1.0")
+        )
+));
+
+ExecutionStep notice = ExecutionStep.parse("[broadcast] &6全服公告：{player_name} 完成了挑战");
+```
+
+`ExecutionService` v1 支持：
+- `message`、`broadcast`
+- `actionBar`
+- `title`
+- `sound`
+- `closeInventory`
+- LegendCore 风格简写解析：`[message]`、`[broadcast]` / `[bc]`、`[action]` / `[actionbar]`、`[title]`、`[sound]`、`[close]`
+
+暂不支持命令、控制台命令、OP、强制玩家聊天、踢出、跨服传送、延迟编排、权限组、经验、`setBlock`、`dropItem` 或任意 JavaScript；这些能力如果后续需要，应继续作为显式 action/reward type 加策略开关并单独验收。
 
 ### 服务器标识 API
 

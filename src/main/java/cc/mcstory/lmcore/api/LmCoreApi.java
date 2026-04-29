@@ -71,6 +71,18 @@ public final class LmCoreApi {
         return require(ActionService.class);
     }
 
+    public static CostService costs() {
+        return require(CostService.class);
+    }
+
+    public static RewardService rewards() {
+        return require(RewardService.class);
+    }
+
+    public static ExecutionService execution() {
+        return require(ExecutionService.class);
+    }
+
     public static String serverId() {
         return serverIdentity().serverId();
     }
