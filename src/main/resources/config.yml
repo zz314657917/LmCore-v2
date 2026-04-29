@@ -108,6 +108,18 @@ economy:
     money: "vault"
     points: "player_points"
 
+runtime:
+  # 是否启用规则计算运行时。表达式只允许只读计算，不允许扣款、发奖或执行命令。
+  enabled: true
+  expression:
+    # 表达式嵌套深度上限，防止配置递归展开失控。
+    max-depth: 8
+    # 单段待渲染文本或表达式最大长度。
+    max-text-length: 4096
+  actions:
+    # 动作执行失败时是否写入日志；动作只能由业务插件显式调用，不会被 PAPI 或 GUI 预览触发。
+    log-failure: true
+
 placeholder:
   # PlaceholderAPI 是 LmCore 的硬依赖，这里只控制是否对外提供解析服务。
   enabled: true

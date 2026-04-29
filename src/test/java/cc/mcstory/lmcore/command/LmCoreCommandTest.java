@@ -1,12 +1,16 @@
 package cc.mcstory.lmcore.command;
 
 import cc.mcstory.lmcore.api.AiService;
+import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DatabaseService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExpressionContext;
+import cc.mcstory.lmcore.api.ExpressionResult;
+import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.ItemGiveResult;
 import cc.mcstory.lmcore.api.ItemLibraryProvider;
 import cc.mcstory.lmcore.api.ItemService;
@@ -19,8 +23,10 @@ import cc.mcstory.lmcore.api.PlayerStateStore;
 import cc.mcstory.lmcore.api.PlayerStateSyncOptions;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
+import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
+import cc.mcstory.lmcore.api.ValueProvider;
 import cc.mcstory.lmcore.internal.CoreLifecycle;
 import cc.mcstory.lmcore.internal.playerstate.PlayerStateTransferBarrierStatus;
 import org.bukkit.command.CommandSender;
@@ -38,8 +44,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 public final class LmCoreCommandTest {
     private static final UUID PLAYER_ID = UUID.fromString("00000000-0000-0000-0000-000000000123");
@@ -254,6 +260,31 @@ public final class LmCoreCommandTest {
         assertEquals(null, items.expression);
     }
 
+    @Test
+    public void runtimeEvalCommandIsReadOnlyAndReportsValue() {
+        CapturingMessages messages = new CapturingMessages();
+        TestExpressionService expressions = new TestExpressionService(ExpressionResult.success("{formula:100 + 60}", "160"));
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ), null, stub(ItemService.class), expressions);
+
+        command.onCommand(sender(true), null, "lmcore", new String[]{
+                "runtime",
+                "eval",
+                "Tester",
+                "{formula:100",
+                "+",
+                "60}"
+        });
+
+        assertEquals("{formula:100 + 60}", expressions.expression);
+        assertEquals(PLAYER_ID, expressions.context.getPlayerId());
+        assertTrue(messages.lines.toString().contains("表达式计算完成"));
+        assertTrue(messages.lines.toString().contains("value=160"));
+    }
+
     private LmCoreCommand command(MessageService messages, PlayerStateSyncService playerStates) {
         return command(messages, playerStates, null);
     }
@@ -268,6 +299,14 @@ public final class LmCoreCommandTest {
                                   PlayerStateSyncService playerStates,
                                   PlayerStateTransferBarrierStatus barrierStatus,
                                   ItemService items) {
+        return command(messages, playerStates, barrierStatus, items, stub(ExpressionService.class));
+    }
+
+    private LmCoreCommand command(MessageService messages,
+                                  PlayerStateSyncService playerStates,
+                                  PlayerStateTransferBarrierStatus barrierStatus,
+                                  ItemService items,
+                                  ExpressionService expressions) {
         return new LmCoreCommand(
                 null,
                 stub(CoreLifecycle.class),
@@ -281,6 +320,9 @@ public final class LmCoreCommandTest {
                 stub(ChatService.class),
                 stub(PlayerCurrencyService.class),
                 stub(EconomyService.class),
+                expressions,
+                stub(RuleService.class),
+                stub(ActionService.class),
                 stub(PlaceholderService.class),
                 stub(CompatService.class),
                 items,
@@ -543,6 +585,44 @@ public final class LmCoreCommandTest {
         @Override
         public List<String> statusLines() {
             return lines;
+        }
+    }
+
+    private static final class TestExpressionService implements ExpressionService {
+        private final ExpressionResult result;
+        private ExpressionContext context;
+        private String expression;
+
+        private TestExpressionService(ExpressionResult result) {
+            this.result = result;
+        }
+
+        @Override
+        public ExpressionResult evaluate(ExpressionContext context, String expression) {
+            this.context = context;
+            this.expression = expression;
+            return result;
+        }
+
+        @Override
+        public ExpressionResult render(ExpressionContext context, String text) {
+            this.context = context;
+            this.expression = text;
+            return result;
+        }
+
+        @Override
+        public void registerProvider(ValueProvider provider) {
+        }
+
+        @Override
+        public boolean unregisterProvider(String name) {
+            return false;
+        }
+
+        @Override
+        public String statusMessage() {
+            return "test";
         }
     }
 }

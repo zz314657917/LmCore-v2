@@ -59,6 +59,18 @@ public final class LmCoreApi {
         return require(PlayerStateSyncService.class);
     }
 
+    public static ExpressionService expressions() {
+        return require(ExpressionService.class);
+    }
+
+    public static RuleService rules() {
+        return require(RuleService.class);
+    }
+
+    public static ActionService actions() {
+        return require(ActionService.class);
+    }
+
     public static String serverId() {
         return serverIdentity().serverId();
     }

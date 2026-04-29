@@ -364,6 +364,43 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void snapshotUpdateDuringInFlightSaveIsPersistedByNextSave() throws Exception {
+        CountDownLatch replaceStarted = new CountDownLatch(1);
+        CountDownLatch releaseReplace = new CountDownLatch(1);
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new BlockingReplaceSkillLevelsStore(replaceStarted, releaseReplace),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> first = new HashMap<String, Integer>();
+        first.put("alpha", 1);
+        handle.setSnapshot(PLAYER_ID, first);
+        java.util.concurrent.CompletableFuture<PlayerStateSaveResult> firstSave = handle.save(PLAYER_ID);
+        assertTrue(replaceStarted.await(5, TimeUnit.SECONDS));
+
+        Map<String, Integer> second = new HashMap<String, Integer>();
+        second.put("alpha", 2);
+        second.put("beta", 3);
+        handle.setSnapshot(PLAYER_ID, second);
+        java.util.concurrent.CompletableFuture<PlayerStateSaveResult> secondSave = handle.save(PLAYER_ID);
+
+        releaseReplace.countDown();
+        assertEquals(PlayerStateSaveResult.SUCCESS, firstSave.get(5, TimeUnit.SECONDS));
+        assertEquals(PlayerStateSaveResult.SUCCESS, secondSave.get(5, TimeUnit.SECONDS));
+        assertEquals(2, readLevel("alpha"));
+        assertEquals(3, readLevel("beta"));
+    }
+
+    @Test
     public void releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes() throws Exception {
         CountDownLatch deleteStarted = new CountDownLatch(1);
         CountDownLatch unblockDelete = new CountDownLatch(1);

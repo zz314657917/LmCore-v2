@@ -2,7 +2,7 @@
 title: Current Focus
 type: status
 repo: LmCore-v2
-last_verified: 2026-04-26
+last_verified: 2026-04-28
 ---
 
 # 当前默认关注点
@@ -10,6 +10,7 @@ last_verified: 2026-04-26
 - `LmCore` 当前已经从“公共工具集合”扩展成“统一服务入口 + 轻量运维能力 + 跨服基础设施”。
 - `waterfall-bridge` 继续负责 `serverId / serverGroup` 的稳定识别，并承载玩家状态转服屏障；任何改动都要先评估下游插件兼容性。
 - `LmCore` 现已内建通用 `RedisEventService`，统一托管 Redis 连接、订阅、重连、主线程分发和 `/lmcore status` 可见性，但不承载任何业务 payload 语义。
+- `LmCore` 新增 runtime 规则计算边界：`ExpressionService` / `RuleService` 只做只读计算和判断，真实扣款、发奖、发物品必须由业务插件显式调用 `ActionService`。
 
 # 本轮稳定结论
 
@@ -18,6 +19,8 @@ last_verified: 2026-04-26
   - `serverGroup` 表示业务分组
   - `serverDisplayName` 只做人类可读展示
 - Bukkit 侧已经同时暴露 `LmCoreApi` 与 PlaceholderAPI 入口，适合强依赖和弱依赖两类下游插件。
+- runtime 表达式不能产生副作用；GUI、PAPI、预览文本、条件说明都只能调用 `ExpressionService.render/evaluate` 或 `RuleService.evaluate`。
+- `ActionService.validate` 不产生副作用；`ActionService.execute` 才允许通过 `EconomyService` 和 `ItemService` 执行经济/物品动作，执行阶段会按最终解析出的经济金额再次校验正数和余额，失败时会对已完成的经济扣款做 best-effort 退款。
 - `LmCore` 已内建 `logs/` 目录日志清理：
   - 只处理服务端根目录 `logs/` 的直接子文件
   - 匹配 `*.log`、`*.log.gz`
@@ -41,6 +44,7 @@ last_verified: 2026-04-26
 # 当前最需要注意
 
 - 如果继续修改 `ServerIdentityService`、Redis 事件层、玩家状态同步或桥接协议，要先评估下游插件读取 `serverId / serverGroup / redis() / playerStates()` 的兼容面。
+- 如果继续扩展 runtime，不要把 `setBlock`、`dropItem`、任意 JavaScript 或控制台命令放进表达式；需要这类能力时应新增显式 action 类型并单独验证。
 - 如果继续改日志清理、Redis 配置或状态输出，默认要同步：
   - `src/main/resources/config.yml`
   - `/lmcore status` 输出

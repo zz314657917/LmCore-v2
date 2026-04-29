@@ -1372,7 +1372,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                     connection.commit();
                     synchronized (entry) {
                         entry.revision = nextRevision;
-                        entry.dirty = false;
+                        entry.dirty = entry.snapshot != snapshot;
                         entry.lastError = null;
                     }
                     publishChange(playerId, entry.revision, sessionId, "transfer-ready");
@@ -1455,7 +1455,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
                     synchronized (entry) {
                         entry.revision = nextRevision;
-                        entry.dirty = false;
+                        entry.dirty = entry.snapshot != snapshot;
                         entry.loadState = PlayerStateLoadState.READY;
                         entry.lastError = null;
                     }

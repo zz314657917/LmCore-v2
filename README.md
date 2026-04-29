@@ -16,6 +16,7 @@ LmCore 是 Lm 系列插件的公共依赖插件，目标环境为 Java 8、Spigo
 - `EconomyService`：Vault / PlayerPoints / PlayerCurrency 统一支付
 - `PlaceholderService`：统一 PlaceholderAPI 解析
 - `ItemService`：统一 Bukkit 物品构建，并通过软依赖适配 MythicMobs / NeigeItems 物品库发放
+- `ExpressionService` / `RuleService` / `ActionService`：统一只读表达式、规则判断和显式动作执行边界
 - `MessageService`、`PaginationService`、`FormatService`、`CompatService`
 
 ## 数据库配置模型
@@ -97,6 +98,53 @@ String parsed = core.placeholders().parse(player, text);
 - 如果没有对应 profile，会自动回退到默认库
 - `LmCore` 的 `ai.*` 只负责通用接口参数；具体业务插件的人格或 `systemPrompt` 由各插件自己维护
 
+### 物品库 API
+
+`ItemService` 支持解析并发放外部物品库表达式。MythicMobs 和 NeigeItems 都是软依赖；依赖缺失、API 不兼容或物品 ID 不存在时会返回失败结果，不会禁用 LmCore。
+
+```java
+ItemService items = LmCoreApi.require(ItemService.class);
+
+ItemGiveResult result = items.giveLibraryItem(player, "mm-SkeletonKingSword*2");
+ItemGiveResult random = items.giveLibraryItem(player, "mm-SkeletonKingSword*{ri:1:4}");
+ItemGiveResult neige = items.giveLibraryItem(player, "ni-item_id::{\"level\":\"1\"}*2");
+```
+
+表达式规则：
+- `mm-<id>`：从 MythicMobs 生成物品，例如 `mm-SkeletonKingSword*5`
+- `ni-<id>`：从 NeigeItems 生成物品，例如 `ni-example::{\"key\":\"value\"}*2`
+- 数量后缀支持 `*5` 和 `*{ri:1:4}`；随机数量包含两端
+- 单次最终数量最大为 `2304`
+- `ni-` 的 `::` 后半段会原样传给 NeigeItems；`mm-` 不支持 `::` 参数
+
+### Runtime 规则计算 API
+
+`ExpressionService` 只做只读计算和文本渲染，不会扣款、发物品、执行命令或修改世界。GUI、PAPI、预览文本和条件说明只能调用表达式/规则层；真实扣款或发奖必须由业务插件显式调用 `ActionService.execute(...)`。
+
+```java
+ExpressionService expressions = LmCoreApi.expressions();
+ExpressionContext context = ExpressionContext.builder()
+        .player(player)
+        .value("level", 3)
+        .build();
+
+ExpressionResult price = expressions.evaluate(context, "{formula:100 + level * 20}");
+ExpressionResult pick = expressions.evaluate(context, "{weight:100:10:20:10}");
+ExpressionResult balance = expressions.evaluate(context, "{balance:player_currency:点券}");
+```
+
+第一版内置只读表达式：
+- `formula`、`min`、`max`、`randomInt`、`randomDouble`、`weight`
+- `date`、`timestamp`
+- `papi`、`permission`
+- `balance`、`has`
+
+`ActionService` 第一版只开放明确动作：
+- Vault / PlayerPoints / PlayerCurrency 消耗和发放
+- `ItemService` 外部物品库奖励
+
+不支持把 `setBlock`、`dropItem`、任意 JavaScript、控制台命令塞进表达式；这类能力如果后续需要，应继续作为显式动作扩展。
+
 ### 服务器标识 API
 
 如果你的插件愿意接 `LmCore` 依赖，可以直接使用：
@@ -127,32 +175,12 @@ if (registration != null) {
 
 其中 `%lmcore_server_id%` 就是当前通过 Waterfall 桥接或本地 fallback 得到的统一服务器 ID。
 
-### ItemService 物品库表达式
-
-`ItemService` 支持解析并发放外部物品库表达式。MythicMobs 和 NeigeItems 都是软依赖；依赖缺失、API 不兼容或物品 ID 不存在时会返回失败结果，不会禁用 LmCore。
-
-```java
-ItemService items = LmCoreApi.require().items();
-ItemGiveResult result = items.giveLibraryItem(player, "mm-SkeletonKingSword*2");
-ItemGiveResult random = items.giveLibraryItem(player, "mm-SkeletonKingSword*{ri:1:4}");
-ItemGiveResult neige = items.giveLibraryItem(player, "ni-item_id::{\"level\":\"1\"}*2");
-```
-
-表达式规则：
-
-- `mm-<id>`：从 MythicMobs 生成物品，例如 `mm-SkeletonKingSword*5`
-- `ni-<id>`：从 NeigeItems 生成物品，例如 `ni-example::{\"key\":\"value\"}*2`
-- 数量后缀只识别表达式末尾的 `*5` 或 `*{ri:1:4}`
-- `ri` 两端包含，`min/max` 必须为正整数且 `min <= max`
-- 默认数量为 `1`，单次最终数量上限为 `2304`
-- `ni-` 的 `::` 后半段会原样传给 NeigeItems；`mm-` 不支持 `::` 参数
-
 ## Waterfall 子服名桥接
 
 如果不想在每个业务插件里单独维护 `server.id`，可以让所有插件统一调用：
 
 ```java
-String serverId = LmCoreApi.require().serverId();
+String serverId = LmCoreApi.serverId();
 ```
 
 ### 设计目标

@@ -1,7 +1,7 @@
 ---
 title: Dev Rules
 type: rules
-last_verified: 2026-04-15
+last_verified: 2026-04-28
 ---
 
 # 通用规则
@@ -17,6 +17,7 @@ last_verified: 2026-04-15
 - 玩家身份优先使用 UUID，不要依赖玩家名
 - 配置变更必须兼容旧配置缺失字段并提供默认值
 - `LmCore` 的 `ai.*` 只负责通用接口参数；业务插件自己的 AI 人格或 `systemPrompt` 由业务插件配置维护
+- 新的玩家状态同步和跨服一致性接入默认使用 `LmCore PlayerState V2`；不要再新增 V1 接入，已有 V1 代码只作为 legacy 维护并优先规划迁移到 V2。
 - 多服身份信息统一由 `ServerIdentityService` 提供；`serverId` 表示具体子服，`serverGroup` 表示业务分组，`serverDisplayName` 只做人类可读展示名
 - 需要从 BC/Waterfall 侧统一识别子服分组时，应在 `lm-core-waterfall-bridge` 的配置中按“业务分组 -> 子服列表”配置，并通过桥接协议返回给后端 LmCore
 - 外部插件依赖如 PlaceholderAPI、Vault、MythicMobs、Germ 等要支持判空和降级处理

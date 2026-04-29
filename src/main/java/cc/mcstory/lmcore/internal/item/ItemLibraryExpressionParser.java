@@ -86,8 +86,8 @@ final class ItemLibraryExpressionParser {
     private AmountParseResult parseAmount(String source) {
         Matcher randomMatcher = RANDOM_AMOUNT.matcher(source);
         if (randomMatcher.matches()) {
-            Integer minValue = parseInt(randomMatcher.group(2));
-            Integer maxValue = parseInt(randomMatcher.group(3));
+            Integer minValue = parsePositiveInt(randomMatcher.group(2));
+            Integer maxValue = parsePositiveInt(randomMatcher.group(3));
             if (minValue == null || maxValue == null) {
                 return AmountParseResult.failure("Random amount is invalid");
             }
@@ -108,7 +108,7 @@ final class ItemLibraryExpressionParser {
 
         Matcher fixedMatcher = FIXED_AMOUNT.matcher(source);
         if (fixedMatcher.matches()) {
-            Integer amountValue = parseInt(fixedMatcher.group(2));
+            Integer amountValue = parsePositiveInt(fixedMatcher.group(2));
             if (amountValue == null) {
                 return AmountParseResult.failure("Item amount is invalid");
             }
@@ -125,7 +125,7 @@ final class ItemLibraryExpressionParser {
         return AmountParseResult.success(source, 1);
     }
 
-    private Integer parseInt(String value) {
+    private Integer parsePositiveInt(String value) {
         try {
             return Integer.parseInt(value);
         } catch (NumberFormatException exception) {

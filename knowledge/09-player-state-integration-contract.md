@@ -2,12 +2,14 @@
 title: Player State V2 Integration Contract
 type: contract
 repo: LmCore-v2
-last_verified: 2026-04-26
+last_verified: 2026-04-28
 ---
 
 # 目标
 
 本文档给依赖 `LmCore` 玩家状态同步的业务插件使用。V2 的安全边界是 `session_id + lease_epoch + revision + transfer intent`，业务插件只负责注册自己的 `PlayerStateStore` 和按合同读写本地 snapshot，不直接接管跨服协调。
+
+当前稳定规则：后续业务插件接入玩家状态同步时优先使用 `LmCore PlayerState V2`，不要再新增 V1 接入。仍在 V1 上的插件按 legacy 处理，只做必要维护；一旦涉及跨服一致性、玩家态迁移或新业务状态，应按本文档迁移到 V2。
 
 # 必须遵守
 
@@ -28,7 +30,7 @@ last_verified: 2026-04-26
 3. 在插件 `onEnable` 注册 handle：
 
 ```java
-PlayerStateHandle<MySnapshot> handle = LmCoreApi.require().playerStates().register(
+PlayerStateHandle<MySnapshot> handle = LmCoreApi.playerStates().register(
         plugin,
         new MyPlayerStateStore(),
         new PlayerStateSyncOptions("my-state-key", true, true, 3000L)
@@ -60,6 +62,16 @@ PlayerStateHandle<MySnapshot> handle = LmCoreApi.require().playerStates().regist
 - 不要在 `PlayerStateStore.replace` 里只更新一部分表，然后依赖别的异步任务补完剩余数据。
 - 不要把 `STALE_*` 当成“本地缓存还能用”；它表示当前服已经不能再写这份 snapshot。
 - 不要用 MySQL `GET_LOCK`、长事务行锁或手动删 session 作为业务插件兜底方案；跨服协调由 LmCore V2 统一处理。
+
+# 不适合接入 PlayerState V2 的场景
+
+数据库插件不等于都要接入 PlayerState V2。以下数据应继续以业务数据库、Redis 事件或外部系统作为真相源，不要迁入玩家状态 snapshot：
+
+- 审计、日志、告警、AI 摘要、聊天消息、好友关系、订单、销量、全局限购、发货记录、未回答问题、知识库条目等共享业务数据。
+- 需要全局原子更新、可追溯流水、跨玩家聚合查询或长期审计的表。
+- 只服务当前 UI 的临时页面、购买 token、GUI 打开状态、presence 投影、目录展示状态等短生命周期运行态。
+
+2026-04-28 顺序复核结论：`LmAiSupport`、`LmAuditWatch`、`LmPlayerTalent`、`Lmshop`、`LmWeChat`、`xchat` 当前都不应为了“有数据库”而强行接入 PlayerState V2。其中 `LmAiSupport` 是知识库/未回答问题/日志；`LmAuditWatch` 是审计流水；`LmPlayerTalent` 主要是物品天赋 GUI 与支付；`Lmshop` 是订单、销量、限购和 token；`LmWeChat` 已采用 MySQL 真相源 + Redis 即时同步；`xchat` 是无状态玩家目录。
 
 # 下游插件 smoke 清单
 
