@@ -21,7 +21,7 @@ last_verified: 2026-04-29
 - Bukkit 侧已经同时暴露 `LmCoreApi` 与 PlaceholderAPI 入口，适合强依赖和弱依赖两类下游插件。
 - runtime 表达式不能产生副作用；GUI、PAPI、预览文本、条件说明都只能调用 `ExpressionService.render/evaluate` 或 `RuleService.evaluate`。
 - `ActionService.validate` 不产生副作用；`ActionService.execute` 才允许通过 `EconomyService` 和 `ItemService` 执行经济/物品动作，执行阶段会按最终解析出的经济金额再次校验正数和余额，失败时会对已完成的经济扣款做 best-effort 退款。`CostService` / `RewardService` 已作为第二阶段首选 API 接入，当前是 action-backed 薄封装。
-- `ExecutionService` 已作为第三阶段安全执行模块接入：v1 只支持 `message`、`broadcast`、`actionBar`、`title`、`sound`、`closeInventory`；`[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[stp]`、`[delay]` 会被解析为 unsupported 并在 validate 阶段明确失败。
+- `ExecutionService` 已作为第三阶段安全执行模块接入：v1 只支持 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory`；`[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[stp]`、`[delay]` 会被解析为 unsupported 并在 validate 阶段明确失败。
 - `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 `/lmcore runtime eval <玩家> {formula:100+20}` 纳入真实 test-cell 诊断 smoke；脚本会临时写入并恢复 `ops.json`，因此可稳定验证管理员诊断命令而不污染 cell 基线。
 - `LmCore` 已内建 `logs/` 目录日志清理：
   - 只处理服务端根目录 `logs/` 的直接子文件

@@ -182,12 +182,12 @@ ExecutionStep notice = ExecutionStep.parse("[broadcast] &6全服公告：{player
 ```
 
 `ExecutionService` v1 支持：
-- `message`、`broadcast`
-- `actionBar`
-- `title`
+- `message`、`broadcast` / `messageAll`
+- `actionBar` / `actionBarAll`
+- `title` / `titleAll`
 - `sound`
 - `closeInventory`
-- LegendCore 风格简写解析：`[message]`、`[broadcast]` / `[bc]`、`[action]` / `[actionbar]`、`[title]`、`[sound]`、`[close]`
+- LegendCore 风格简写解析：`[message]` / `[msg]`、`[broadcast]` / `[bc]` / `[messageAll]` / `[msgAll]`、`[action]` / `[actionbar]` / `[actionAll]` / `[actionbarAll]`、`[title]` / `[titleAll]`、`[sound]`、`[close]`
 
 暂不支持命令、控制台命令、OP、强制玩家聊天、踢出、跨服传送、延迟编排、权限组、经验、`setBlock`、`dropItem` 或任意 JavaScript；这些能力如果后续需要，应继续作为显式 action/reward type 加策略开关并单独验收。
 

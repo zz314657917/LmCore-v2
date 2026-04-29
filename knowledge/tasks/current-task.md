@@ -25,7 +25,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 
 - 新增 `ExpressionService` / `RuleService` / `ActionService` 公共 API：表达式和规则只读，动作必须由业务插件显式执行。
 - 新增 `CostService` / `RewardService` 公共 API：业务插件首选通过 `CostService.validate/charge` 做经济消耗，通过 `RewardService.validate/grant` 做经济/物品奖励；当前实现委托底层 `ActionService`。
-- 新增 `ExecutionService` 公共 API：业务插件可显式执行 `message`、`broadcast`、`actionBar`、`title`、`sound`、`closeInventory`，请求同样要求 `source / reason / traceId`；`validate` 不产生副作用，`execute` 才发送消息、播放声音或关闭 GUI。
+- 新增 `ExecutionService` 公共 API：业务插件可显式执行 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory`，请求同样要求 `source / reason / traceId`；`validate` 不产生副作用，`execute` 才发送消息、播放声音或关闭 GUI。
 - 新增 `internal/runtime` 默认实现：支持 `formula`、`min/max`、`randomInt/randomDouble`、`weight`、`date/timestamp`、`papi`、`permission`、`balance`、`has`。
 - `ExpressionResult` 保留外部调用的原始表达式；`ActionService.validate` 不产生副作用；`execute` 会在校验通过后执行经济/物品动作，并按最终解析出的经济金额再次校验正数和余额，后续步骤失败时对已完成的经济扣款做 best-effort 退款。
 - `/lmcore runtime eval <玩家> <表达式>` 已作为只读诊断入口接入；`/lmcore status` 和 diagnostics 会输出 runtime 状态。
@@ -65,7 +65,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `LMMasterLoot` 已覆盖转服后二次尝试不超发和两个后端近同时点击不超发；尚未做多轮 / 更多玩家 / 长时间 claimed 压测。
 - `SkinWardrobe` 已覆盖命令驱动的跨服装备状态恢复；Germ GUI 跨服打开后的预览截图和变体按钮 hit-test 仍是后续专项。
 - `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
-- runtime 第三阶段已开放安全 `ExecutionService` v1，但尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider 和异步 delay 编排。
+- runtime 第三阶段已开放安全 `ExecutionService` v1，并补齐 `messageAll/msgAll`、`actionAll/actionbarAll`、`titleAll` 这类低风险全员可见反馈；尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider、跨服传送和异步 delay 编排。
 - `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；真实 Germ 坐标点击和发货命令内部成功判定尚未关闭。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
 - 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
@@ -86,9 +86,9 @@ PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多
 
 # 验证记录
 
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，4 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 无玩家上下文发送给在线玩家、`[console]` 解析后 validate 明确失败且无副作用。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，99 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，99 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，5 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，100 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，100 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
 - `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。

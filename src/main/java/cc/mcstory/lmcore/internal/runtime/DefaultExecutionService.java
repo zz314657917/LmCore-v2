@@ -63,7 +63,7 @@ public final class DefaultExecutionService implements ExecutionService {
     @Override
     public String statusMessage() {
         return enabled
-                ? "enabled, types=[message, broadcast, action_bar, title, sound, close_inventory]"
+                ? "enabled, types=[message, broadcast, action_bar, action_bar_all, title, title_all, sound, close_inventory]"
                 : "disabled by config";
     }
 
@@ -112,12 +112,27 @@ public final class DefaultExecutionService implements ExecutionService {
             }
             return validatePlayerText(context, step, step.getText());
         }
+        if (step.getType() == ExecutionStep.Type.ACTION_BAR_ALL) {
+            if (compat == null) {
+                return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "compat service is not available");
+            }
+            return validateText(context, step, step.getText());
+        }
         if (step.getType() == ExecutionStep.Type.TITLE) {
             if (compat == null) {
                 return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "compat service is not available");
             }
             if (context.getPlayer() == null) {
                 return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "player is required");
+            }
+            RenderedTitle title = renderTitle(context, step);
+            return title.success
+                    ? ExecutionStepResult.success(step.typeName(), step.originalInput(), title.value())
+                    : ExecutionStepResult.failure(step.typeName(), step.originalInput(), title.message);
+        }
+        if (step.getType() == ExecutionStep.Type.TITLE_ALL) {
+            if (compat == null) {
+                return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "compat service is not available");
             }
             RenderedTitle title = renderTitle(context, step);
             return title.success
@@ -161,9 +176,22 @@ public final class DefaultExecutionService implements ExecutionService {
             compat.sendActionBar(player, validation.getValue());
             return validation;
         }
+        if (step.getType() == ExecutionStep.Type.ACTION_BAR_ALL) {
+            for (Player online : onlinePlayers.onlinePlayers()) {
+                compat.sendActionBar(online, validation.getValue());
+            }
+            return validation;
+        }
         if (step.getType() == ExecutionStep.Type.TITLE) {
             RenderedTitle title = renderTitle(context, step);
             compat.sendTitle(player, title.title, title.subtitle, step.getFadeInTicks(), step.getStayTicks(), step.getFadeOutTicks());
+            return validation;
+        }
+        if (step.getType() == ExecutionStep.Type.TITLE_ALL) {
+            RenderedTitle title = renderTitle(context, step);
+            for (Player online : onlinePlayers.onlinePlayers()) {
+                compat.sendTitle(online, title.title, title.subtitle, step.getFadeInTicks(), step.getStayTicks(), step.getFadeOutTicks());
+            }
             return validation;
         }
         if (step.getType() == ExecutionStep.Type.SOUND) {

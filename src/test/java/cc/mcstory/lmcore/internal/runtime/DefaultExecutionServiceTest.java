@@ -112,6 +112,38 @@ public final class DefaultExecutionServiceTest {
     }
 
     @Test
+    public void allAudienceAliasesSendToOnlinePlayersWithoutContextPlayer() {
+        RecordingMessages messages = new RecordingMessages();
+        RecordingCompat compat = new RecordingCompat();
+        Player first = player();
+        Player second = player();
+        ExecutionService executions = service(messages, compat, Arrays.asList(first, second));
+        ExpressionContext context = ExpressionContext.builder()
+                .value("server", "abyss")
+                .build();
+        ExecutionRequest request = ExecutionRequest.of(
+                "event",
+                "global-feedback",
+                "trace-exec-all",
+                Arrays.asList(
+                        ExecutionStep.parse("[msgAll] Server {server} restarting"),
+                        ExecutionStep.parse("[actionAll] Prepare"),
+                        ExecutionStep.parse("[titleAll] Warning|Restarting|5|40|5")
+                )
+        );
+
+        ExecutionResult result = executions.execute(context, request);
+
+        assertTrue(result.isSuccess());
+        assertEquals(2, messages.sendCalls);
+        assertEquals("Server abyss restarting", messages.lastMessage);
+        assertEquals(2, compat.actionBarCalls);
+        assertEquals("Prepare", compat.lastActionBar);
+        assertEquals(2, compat.titleCalls);
+        assertEquals("Warning", compat.lastTitle);
+    }
+
+    @Test
     public void unsupportedCommandStyleStepFailsValidation() {
         RecordingMessages messages = new RecordingMessages();
         ExecutionService executions = service(messages, new RecordingCompat(), Collections.<Player>emptyList());

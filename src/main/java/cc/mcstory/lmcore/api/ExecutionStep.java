@@ -7,7 +7,9 @@ public final class ExecutionStep {
         MESSAGE,
         BROADCAST,
         ACTION_BAR,
+        ACTION_BAR_ALL,
         TITLE,
+        TITLE_ALL,
         SOUND,
         CLOSE_INVENTORY,
         UNSUPPORTED
@@ -64,8 +66,16 @@ public final class ExecutionStep {
         return new ExecutionStep(Type.ACTION_BAR, text, "", "", 0, 0, 0, "", "", "", "", null);
     }
 
+    public static ExecutionStep actionBarAll(String text) {
+        return new ExecutionStep(Type.ACTION_BAR_ALL, text, "", "", 0, 0, 0, "", "", "", "", null);
+    }
+
     public static ExecutionStep title(String title, String subtitle, int fadeInTicks, int stayTicks, int fadeOutTicks) {
         return new ExecutionStep(Type.TITLE, "", title, subtitle, fadeInTicks, stayTicks, fadeOutTicks, "", "", "", "", null);
+    }
+
+    public static ExecutionStep titleAll(String title, String subtitle, int fadeInTicks, int stayTicks, int fadeOutTicks) {
+        return new ExecutionStep(Type.TITLE_ALL, "", title, subtitle, fadeInTicks, stayTicks, fadeOutTicks, "", "", "", "", null);
     }
 
     public static ExecutionStep sound(String soundName, String volumeExpression, String pitchExpression) {
@@ -96,16 +106,19 @@ public final class ExecutionStep {
         if ("message".equals(type) || "msg".equals(type)) {
             return new ExecutionStep(Type.MESSAGE, body, "", "", 0, 0, 0, "", "", "", "", original);
         }
-        if ("broadcast".equals(type) || "bc".equals(type) || "messageall".equals(type)) {
+        if ("broadcast".equals(type) || "bc".equals(type) || "messageall".equals(type) || "msgall".equals(type)) {
             return new ExecutionStep(Type.BROADCAST, body, "", "", 0, 0, 0, "", "", "", "", original);
         }
         if ("action".equals(type) || "actionbar".equals(type)) {
             return new ExecutionStep(Type.ACTION_BAR, body, "", "", 0, 0, 0, "", "", "", "", original);
         }
-        if ("title".equals(type)) {
+        if ("actionall".equals(type) || "actionbarall".equals(type)) {
+            return new ExecutionStep(Type.ACTION_BAR_ALL, body, "", "", 0, 0, 0, "", "", "", "", original);
+        }
+        if ("title".equals(type) || "titleall".equals(type)) {
             String[] parts = splitTitle(body);
             return new ExecutionStep(
-                    Type.TITLE,
+                    "titleall".equals(type) ? Type.TITLE_ALL : Type.TITLE,
                     "",
                     part(parts, 0),
                     part(parts, 1),
@@ -224,10 +237,10 @@ public final class ExecutionStep {
     }
 
     private static String defaultOriginal(Type type, String text, String title, String soundName, String unsupportedType) {
-        if (type == Type.MESSAGE || type == Type.BROADCAST || type == Type.ACTION_BAR) {
+        if (type == Type.MESSAGE || type == Type.BROADCAST || type == Type.ACTION_BAR || type == Type.ACTION_BAR_ALL) {
             return type.name() + ":" + (text == null ? "" : text);
         }
-        if (type == Type.TITLE) {
+        if (type == Type.TITLE || type == Type.TITLE_ALL) {
             return type.name() + ":" + (title == null ? "" : title);
         }
         if (type == Type.SOUND) {

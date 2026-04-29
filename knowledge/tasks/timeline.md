@@ -5,6 +5,16 @@ repo: LmCore-v2
 last_verified: 2026-04-29
 ---
 
+## 2026-04-29 21:58 +08:00 - ExecutionService 全员反馈别名
+
+- 当前阶段：`ExecutionService` v1 继续只扩安全玩家可见反馈，不开放命令、OP、踢人、跨服或 delay。
+- 本段重点：补齐 LegendCore 风格低风险 all 变体，让下游能复用全员消息、ActionBar 和 Title。
+- 已完成：`[msgAll]` / `[messageAll]` 映射到在线玩家广播；`[actionAll]` / `[actionbarAll]` 遍历在线玩家发送 ActionBar；`[titleAll]` 遍历在线玩家发送 Title。
+- 关键决策：`*All` 只遍历当前 Bukkit 在线玩家，不向控制台发消息，不做跨服广播；跨服传送或全服跨代理通知后续应走专门服务。
+- 验证记录：`mvn "-Dtest=DefaultExecutionServiceTest" test` 通过 5 tests，新增覆盖 `msgAll/actionAll/titleAll` 在无 context player 时执行且渲染表达式；`mvn test` 和 `mvn package` 均通过 100 tests，package 已复制 `LmCore.jar` 到本地 Paper 插件目录。
+- 遗留问题：尚未实现 `delay`、`stp/stpAll`、`kick/kickAll`、`op/opAll`、`command/console`；其中 `op/opAll` 和任意命令不建议作为默认能力。
+- 下一步：如继续扩展，优先设计 `ExecutionPlanService` 的 scheduler delay 合同，或设计绑定 PlayerState transfer barrier 的 `TransferService`。
+
 ## 2026-04-29 21:40 +08:00 - Runtime ExecutionService 安全执行模块
 
 - 当前阶段：`codex/lmcore-execution-module` 分支新增 LmCore runtime 第三阶段安全执行模块。

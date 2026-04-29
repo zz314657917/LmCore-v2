@@ -15,8 +15,11 @@ last_verified: 2026-04-29
 
 - `message`
 - `broadcast`
+- `messageAll` / `msgAll`
 - `actionBar`
+- `actionBarAll` / `actionAll`
 - `title`
+- `titleAll`
 - `sound`
 - `closeInventory`
 
@@ -36,15 +39,21 @@ last_verified: 2026-04-29
 `ExecutionStep.parse(...)` 支持一部分安全简写：
 
 - `[message] 文本`
+- `[msg] 文本`
 - `[broadcast] 文本`
 - `[bc] 文本`
+- `[messageAll] 文本`
+- `[msgAll] 文本`
 - `[action] 文本`
 - `[actionbar] 文本`
+- `[actionAll] 文本`
+- `[actionbarAll] 文本`
 - `[title] 标题|副标题|fadeIn|stay|fadeOut`
+- `[titleAll] 标题|副标题|fadeIn|stay|fadeOut`
 - `[sound] ENTITY_PLAYER_LEVELUP:1.0:1.0`
 - `[close]`
 
-解析到 `[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[stp]`、`[delay]` 等动作时，不会执行；它们会成为 unsupported step，并在 validate 阶段返回明确失败。
+其中 `*All` 变体只遍历当前 Bukkit 在线玩家，不向控制台发消息，不做跨服广播。解析到 `[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[kickAll]`、`[stp]`、`[stpAll]`、`[delay]` 等动作时，不会执行；它们会成为 unsupported step，并在 validate 阶段返回明确失败。
 
 ## 为什么不默认开放命令
 

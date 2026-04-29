@@ -38,8 +38,11 @@ last_verified: 2026-04-29
 
 - `message`
 - `broadcast`
+- `messageAll` / `msgAll`
 - `actionBar`
+- `actionBarAll` / `actionAll`
 - `title`
+- `titleAll`
 - `sound`
 - `closeInventory`
 
