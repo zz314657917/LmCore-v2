@@ -45,8 +45,9 @@ last_verified: 2026-04-29
 - `titleAll`
 - `sound`
 - `closeInventory`
+- `delay`
 
-这些动作仍必须通过 `ExecutionService.execute(...)` 显式调用；`validate(...)` 只检查和渲染，不产生副作用。
+这些动作仍必须通过 `ExecutionService.execute(...)` 显式调用；`validate(...)` 只检查和渲染，不产生副作用。`delay` 只接受毫秒表达式并通过 Bukkit scheduler 计划后续步骤，不阻塞线程，不执行命令。
 
 ## 默认不开放的能力
 
@@ -57,7 +58,6 @@ last_verified: 2026-04-29
 - 强制玩家执行命令或聊天
 - 踢出玩家
 - 跨服传送
-- 延迟编排
 - 任意 JavaScript
 - `setBlock`
 - `dropItem`

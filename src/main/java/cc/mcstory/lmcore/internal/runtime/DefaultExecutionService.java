@@ -10,40 +10,86 @@ import cc.mcstory.lmcore.api.ExpressionContext;
 import cc.mcstory.lmcore.api.ExpressionResult;
 import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.MessageService;
+import cc.mcstory.lmcore.api.SchedulerService;
 import org.bukkit.Bukkit;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public final class DefaultExecutionService implements ExecutionService {
+    private static final long DEFAULT_MAX_DELAY_MILLIS = 600000L;
+
     private final ExpressionService expressions;
     private final MessageService messages;
     private final CompatService compat;
     private final OnlinePlayers onlinePlayers;
+    private final SchedulerService scheduler;
+    private final Plugin schedulerOwner;
+    private final Logger logger;
     private volatile boolean enabled = true;
+    private volatile long maxDelayMillis = DEFAULT_MAX_DELAY_MILLIS;
 
     public DefaultExecutionService(ExpressionService expressions,
                                    MessageService messages,
                                    CompatService compat) {
-        this(expressions, messages, compat, new BukkitOnlinePlayers());
+        this(expressions, messages, compat, new BukkitOnlinePlayers(), null, null, null);
+    }
+
+    public DefaultExecutionService(ExpressionService expressions,
+                                   MessageService messages,
+                                   CompatService compat,
+                                   SchedulerService scheduler,
+                                   Plugin schedulerOwner,
+                                   Logger logger) {
+        this(expressions, messages, compat, new BukkitOnlinePlayers(), scheduler, schedulerOwner, logger);
     }
 
     DefaultExecutionService(ExpressionService expressions,
                             MessageService messages,
                             CompatService compat,
                             OnlinePlayers onlinePlayers) {
+        this(expressions, messages, compat, onlinePlayers, null, null, null);
+    }
+
+    DefaultExecutionService(ExpressionService expressions,
+                            MessageService messages,
+                            CompatService compat,
+                            OnlinePlayers onlinePlayers,
+                            SchedulerService scheduler,
+                            Plugin schedulerOwner) {
+        this(expressions, messages, compat, onlinePlayers, scheduler, schedulerOwner, null);
+    }
+
+    DefaultExecutionService(ExpressionService expressions,
+                            MessageService messages,
+                            CompatService compat,
+                            OnlinePlayers onlinePlayers,
+                            SchedulerService scheduler,
+                            Plugin schedulerOwner,
+                            Logger logger) {
         this.expressions = expressions;
         this.messages = messages;
         this.compat = compat;
         this.onlinePlayers = onlinePlayers == null ? new EmptyOnlinePlayers() : onlinePlayers;
+        this.scheduler = scheduler;
+        this.schedulerOwner = schedulerOwner;
+        this.logger = logger;
     }
 
     public void configure(boolean enabled) {
+        configure(enabled, maxDelayMillis);
+    }
+
+    public void configure(boolean enabled, long maxDelayMillis) {
         this.enabled = enabled;
+        this.maxDelayMillis = maxDelayMillis > 0L ? maxDelayMillis : DEFAULT_MAX_DELAY_MILLIS;
     }
 
     @Override
@@ -57,13 +103,13 @@ public final class DefaultExecutionService implements ExecutionService {
         if (!validation.isSuccess()) {
             return validation;
         }
-        return run(context, request, true);
+        return executeFrom(context == null ? ExpressionContext.empty() : context, request, 0);
     }
 
     @Override
     public String statusMessage() {
         return enabled
-                ? "enabled, types=[message, broadcast, action_bar, action_bar_all, title, title_all, sound, close_inventory]"
+                ? "enabled, types=[message, broadcast, action_bar, action_bar_all, title, title_all, sound, close_inventory, delay], max-delay-ms=" + maxDelayMillis
                 : "disabled by config";
     }
 
@@ -153,7 +199,63 @@ public final class DefaultExecutionService implements ExecutionService {
                     ? ExecutionStepResult.failure(step.typeName(), step.originalInput(), "player is required")
                     : ExecutionStepResult.success(step.typeName(), step.originalInput(), "close_inventory");
         }
+        if (step.getType() == ExecutionStep.Type.DELAY) {
+            if (scheduler == null) {
+                return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "scheduler service is not available");
+            }
+            RenderedDelay delay = renderDelay(context, step);
+            return delay.success
+                    ? ExecutionStepResult.success(step.typeName(), step.originalInput(), delay.validateValue())
+                    : ExecutionStepResult.failure(step.typeName(), step.originalInput(), delay.message);
+        }
         return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "unknown execution step");
+    }
+
+    private ExecutionResult executeFrom(ExpressionContext context, final ExecutionRequest request, int startIndex) {
+        final ExpressionContext current = context == null ? ExpressionContext.empty() : context;
+        List<ExecutionStepResult> steps = new ArrayList<ExecutionStepResult>();
+        List<ExecutionStep> requestSteps = request.getSteps();
+        for (int i = Math.max(0, startIndex); i < requestSteps.size(); i++) {
+            ExecutionStep step = requestSteps.get(i);
+            if (step != null && step.getType() == ExecutionStep.Type.DELAY) {
+                ExecutionStepResult result = scheduleContinuation(current, request, step, i + 1);
+                steps.add(result);
+                if (!result.isSuccess()) {
+                    return ExecutionResult.failure(request.originalInput(), result.getMessage(), steps);
+                }
+                return ExecutionResult.success(request.originalInput(), steps);
+            }
+            ExecutionStepResult result = executeStep(current, step);
+            steps.add(result);
+            if (!result.isSuccess()) {
+                return ExecutionResult.failure(request.originalInput(), result.getMessage(), steps);
+            }
+        }
+        return ExecutionResult.success(request.originalInput(), steps);
+    }
+
+    private ExecutionStepResult scheduleContinuation(final ExpressionContext context,
+                                                     final ExecutionRequest request,
+                                                     ExecutionStep step,
+                                                     final int nextIndex) {
+        RenderedDelay delay = renderDelay(context, step);
+        if (!delay.success) {
+            return ExecutionStepResult.failure(step.typeName(), step.originalInput(), delay.message);
+        }
+        scheduler.runLater(schedulerOwner, new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ExecutionResult result = executeFrom(context, request, nextIndex);
+                    if (!result.isSuccess()) {
+                        logDelayedFailure(request, result.getMessage());
+                    }
+                } catch (Throwable throwable) {
+                    logDelayedFailure(request, throwable);
+                }
+            }
+        }, delay.ticks);
+        return ExecutionStepResult.success(step.typeName(), step.originalInput(), delay.scheduledValue());
     }
 
     private ExecutionStepResult executeStep(ExpressionContext context, ExecutionStep step) {
@@ -201,6 +303,9 @@ public final class DefaultExecutionService implements ExecutionService {
         }
         if (step.getType() == ExecutionStep.Type.CLOSE_INVENTORY) {
             player.closeInventory();
+            return validation;
+        }
+        if (step.getType() == ExecutionStep.Type.DELAY) {
             return validation;
         }
         return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "unknown execution step");
@@ -272,6 +377,32 @@ public final class DefaultExecutionService implements ExecutionService {
         return RenderedSound.success(sound, volume, pitch);
     }
 
+    private RenderedDelay renderDelay(ExpressionContext context, ExecutionStep step) {
+        ExpressionResult delayResult = render(context, step.getDelayMillisExpression());
+        if (!delayResult.isSuccess()) {
+            return RenderedDelay.failure(delayResult.getMessage());
+        }
+        String value = delayResult.getValue() == null ? "" : delayResult.getValue().trim();
+        if (value.isEmpty()) {
+            return RenderedDelay.failure("delay is empty");
+        }
+        double parsed;
+        try {
+            parsed = Double.parseDouble(value);
+        } catch (Exception exception) {
+            return RenderedDelay.failure("delay is not numeric: " + value);
+        }
+        if (Double.isNaN(parsed) || Double.isInfinite(parsed) || parsed <= 0.0D) {
+            return RenderedDelay.failure("delay must be positive");
+        }
+        if (parsed > maxDelayMillis) {
+            return RenderedDelay.failure("delay exceeds max: " + maxDelayMillis + "ms");
+        }
+        long millis = Math.max(1L, (long) Math.ceil(parsed));
+        long ticks = Math.max(1L, (long) Math.ceil(millis / 50.0D));
+        return RenderedDelay.success(millis, ticks);
+    }
+
     private ExpressionResult render(ExpressionContext context, String text) {
         if (expressions == null) {
             return ExpressionResult.success(text, text);
@@ -290,6 +421,25 @@ public final class DefaultExecutionService implements ExecutionService {
             throw new IllegalArgumentException(label + " must be positive");
         }
         return parsed;
+    }
+
+    private void logDelayedFailure(ExecutionRequest request, String message) {
+        if (logger != null) {
+            logger.warning("Delayed execution failed: source=" + request.getSource()
+                    + ", reason=" + request.getReason()
+                    + ", traceId=" + request.getTraceId()
+                    + ", message=" + message);
+        }
+    }
+
+    private void logDelayedFailure(ExecutionRequest request, Throwable throwable) {
+        if (logger != null) {
+            logger.log(Level.WARNING,
+                    "Delayed execution failed: source=" + request.getSource()
+                            + ", reason=" + request.getReason()
+                            + ", traceId=" + request.getTraceId(),
+                    throwable);
+        }
     }
 
     interface OnlinePlayers {
@@ -361,6 +511,36 @@ public final class DefaultExecutionService implements ExecutionService {
 
         private String value() {
             return sound.name() + ":" + volume + ":" + pitch;
+        }
+    }
+
+    private static final class RenderedDelay {
+        private final boolean success;
+        private final long millis;
+        private final long ticks;
+        private final String message;
+
+        private RenderedDelay(boolean success, long millis, long ticks, String message) {
+            this.success = success;
+            this.millis = Math.max(0L, millis);
+            this.ticks = Math.max(0L, ticks);
+            this.message = message == null ? "" : message;
+        }
+
+        private static RenderedDelay success(long millis, long ticks) {
+            return new RenderedDelay(true, millis, ticks, "ok");
+        }
+
+        private static RenderedDelay failure(String message) {
+            return new RenderedDelay(false, 0L, 0L, message);
+        }
+
+        private String validateValue() {
+            return "delay:" + millis + "ms/" + ticks + "t";
+        }
+
+        private String scheduledValue() {
+            return "scheduled:" + millis + "ms/" + ticks + "t";
         }
     }
 }

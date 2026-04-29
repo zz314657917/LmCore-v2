@@ -164,7 +164,7 @@ ActionResult rewarded = LmCoreApi.rewards().grant(context, RewardRequest.of(
 - Vault / PlayerPoints / PlayerCurrency 消耗和发放
 - `ItemService` 外部物品库奖励
 
-第三阶段新增 `ExecutionService`，用于业务插件显式执行玩家可见动作。它可以复用表达式渲染，但只会在业务插件调用 `execute(...)` 时产生副作用；`validate(...)` 仍然只做渲染和可执行性检查。
+第三阶段新增 `ExecutionService`，用于业务插件显式执行玩家可见动作。它可以复用表达式渲染，但只会在业务插件调用 `execute(...)` 时产生副作用；`validate(...)` 仍然只做渲染和可执行性检查。`[delay]` 只通过 Bukkit scheduler 计划后续步骤，不会 `Thread.sleep` 阻塞当前线程。
 
 ```java
 ExecutionResult result = LmCoreApi.execution().execute(context, ExecutionRequest.of(
@@ -187,9 +187,12 @@ ExecutionStep notice = ExecutionStep.parse("[broadcast] &6全服公告：{player
 - `title` / `titleAll`
 - `sound`
 - `closeInventory`
-- LegendCore 风格简写解析：`[message]` / `[msg]`、`[broadcast]` / `[bc]` / `[messageAll]` / `[msgAll]`、`[action]` / `[actionbar]` / `[actionAll]` / `[actionbarAll]`、`[title]` / `[titleAll]`、`[sound]`、`[close]`
+- `delay`，单位毫秒，支持表达式，例如 `[delay]1000` 或 `[delay]{formula:500 * 2}`
+- LegendCore 风格简写解析：`[message]` / `[msg]`、`[broadcast]` / `[bc]` / `[messageAll]` / `[msgAll]`、`[action]` / `[actionbar]` / `[actionAll]` / `[actionbarAll]`、`[title]` / `[titleAll]`、`[sound]`、`[close]`、`[delay]`
 
-暂不支持命令、控制台命令、OP、强制玩家聊天、踢出、跨服传送、延迟编排、权限组、经验、`setBlock`、`dropItem` 或任意 JavaScript；这些能力如果后续需要，应继续作为显式 action/reward type 加策略开关并单独验收。
+`delay` 会先执行延迟前的步骤，并把后续步骤放入主线程 scheduler；原始 `ExecutionResult` 只代表“已执行的前置步骤 + 延迟计划已接受”，延迟后的失败会写日志，不能从原始返回值里同步体现。默认最大延迟由 `runtime.execution.max-delay-millis` 控制。
+
+暂不支持命令、控制台命令、OP、强制玩家聊天、踢出、跨服传送、权限组、经验、`setBlock`、`dropItem` 或任意 JavaScript；这些能力如果后续需要，应继续作为显式 action/reward type 加策略开关并单独验收。
 
 ### 服务器标识 API
 

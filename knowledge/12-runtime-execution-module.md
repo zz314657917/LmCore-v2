@@ -22,14 +22,16 @@ last_verified: 2026-04-29
 - `titleAll`
 - `sound`
 - `closeInventory`
+- `delay`
 
-这些动作适合商城成交提示、抽奖开奖提示、任务完成反馈、VIP 续费提示、通行证领奖提示和活动公告复用。
+这些动作适合商城成交提示、抽奖开奖提示、任务完成反馈、VIP 续费提示、通行证领奖提示和活动公告复用。`delay` 只用于把后续反馈步骤通过 Bukkit scheduler 延后，不用于阻塞线程或执行命令。
 
 ## 边界
 
 - GUI、PAPI、预览文本、任务条件说明仍只能调用 `ExpressionService` / `RuleService`。
 - `ExecutionService.validate(...)` 只做表达式渲染和可执行性检查，不发送消息、不播放声音、不关闭 GUI。
 - `ExecutionService.execute(...)` 必须由业务插件在成交、领奖、确认操作后显式调用。
+- `[delay]` 单位是毫秒，支持表达式渲染；`execute(...)` 遇到 delay 时会返回“延迟计划已接受”，后续步骤的失败只能通过日志追踪，不能同步反映在原始返回值里。
 - 每次请求必须带 `source / reason / traceId`，方便日志和订单、抽奖、任务记录串起来。
 - 经济扣款继续走 `CostService.charge(...)`。
 - 经济和物品奖励继续走 `RewardService.grant(...)`。
@@ -52,8 +54,10 @@ last_verified: 2026-04-29
 - `[titleAll] 标题|副标题|fadeIn|stay|fadeOut`
 - `[sound] ENTITY_PLAYER_LEVELUP:1.0:1.0`
 - `[close]`
+- `[delay]1000`
+- `[delay]{formula:500 * 2}`
 
-其中 `*All` 变体只遍历当前 Bukkit 在线玩家，不向控制台发消息，不做跨服广播。解析到 `[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[kickAll]`、`[stp]`、`[stpAll]`、`[delay]` 等动作时，不会执行；它们会成为 unsupported step，并在 validate 阶段返回明确失败。
+其中 `*All` 变体只遍历当前 Bukkit 在线玩家，不向控制台发消息，不做跨服广播。`delay` 会通过 Bukkit 主线程 scheduler 计划后续步骤，最大延迟由 `runtime.execution.max-delay-millis` 限制。解析到 `[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[kickAll]`、`[stp]`、`[stpAll]` 等动作时，不会执行；它们会成为 unsupported step，并在 validate 阶段返回明确失败。
 
 ## 为什么不默认开放命令
 

@@ -9,12 +9,15 @@ import cc.mcstory.lmcore.api.ExpressionContext;
 import cc.mcstory.lmcore.api.MessageService;
 import cc.mcstory.lmcore.api.ParsedMaterial;
 import cc.mcstory.lmcore.api.PlaceholderService;
+import cc.mcstory.lmcore.api.SchedulerService;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitTask;
 import org.junit.Test;
 
 import java.lang.reflect.InvocationHandler;
@@ -161,10 +164,103 @@ public final class DefaultExecutionServiceTest {
         assertEquals(0, messages.sendCalls);
     }
 
+    @Test
+    public void validateDelayDoesNotScheduleOrSend() {
+        RecordingMessages messages = new RecordingMessages();
+        RecordingScheduler scheduler = new RecordingScheduler();
+        ExecutionService executions = service(messages, new RecordingCompat(), Collections.<Player>emptyList(), scheduler);
+        ExpressionContext context = ExpressionContext.builder()
+                .player(player())
+                .value("wait", "1000")
+                .build();
+        ExecutionRequest request = ExecutionRequest.of(
+                "lmcore",
+                "preview-delay",
+                "trace-exec-delay-preview",
+                Arrays.asList(
+                        ExecutionStep.message("Before"),
+                        ExecutionStep.parse("[delay]{formula:wait / 2}"),
+                        ExecutionStep.message("After")
+                )
+        );
+
+        ExecutionResult result = executions.validate(context, request);
+
+        assertTrue(result.isSuccess());
+        assertEquals(3, result.getStepResults().size());
+        assertEquals("delay:500ms/10t", result.getStepResults().get(1).getValue());
+        assertEquals(0, messages.sendCalls);
+        assertEquals(0, scheduler.runLaterCalls);
+    }
+
+    @Test
+    public void executeSchedulesStepsAfterDelayWithoutBlocking() {
+        RecordingMessages messages = new RecordingMessages();
+        RecordingScheduler scheduler = new RecordingScheduler();
+        Player player = player();
+        ExecutionService executions = service(messages, new RecordingCompat(), Collections.<Player>emptyList(), scheduler);
+        ExecutionRequest request = ExecutionRequest.of(
+                "lmcore",
+                "delayed-feedback",
+                "trace-exec-delay",
+                Arrays.asList(
+                        ExecutionStep.message("Before"),
+                        ExecutionStep.parse("[delay]1000"),
+                        ExecutionStep.message("After")
+                )
+        );
+
+        ExecutionResult result = executions.execute(ExpressionContext.forPlayer(player), request);
+
+        assertTrue(result.isSuccess());
+        assertEquals(2, result.getStepResults().size());
+        assertEquals("scheduled:1000ms/20t", result.getStepResults().get(1).getValue());
+        assertEquals(1, messages.sendCalls);
+        assertEquals("Before", messages.lastMessage);
+        assertEquals(1, scheduler.runLaterCalls);
+        assertEquals(20L, scheduler.lastDelayTicks);
+
+        scheduler.runLastTask();
+
+        assertEquals(2, messages.sendCalls);
+        assertEquals("After", messages.lastMessage);
+    }
+
+    @Test
+    public void invalidDelayFailsValidationWithoutScheduling() {
+        RecordingMessages messages = new RecordingMessages();
+        RecordingScheduler scheduler = new RecordingScheduler();
+        ExecutionService executions = service(messages, new RecordingCompat(), Collections.<Player>emptyList(), scheduler);
+        ExecutionRequest request = ExecutionRequest.of(
+                "lmcore",
+                "bad-delay",
+                "trace-exec-delay-bad",
+                Arrays.asList(
+                        ExecutionStep.message("Before"),
+                        ExecutionStep.parse("[delay]-1"),
+                        ExecutionStep.message("After")
+                )
+        );
+
+        ExecutionResult result = executions.execute(ExpressionContext.forPlayer(player()), request);
+
+        assertFalse(result.isSuccess());
+        assertEquals("delay must be positive", result.getMessage());
+        assertEquals(0, messages.sendCalls);
+        assertEquals(0, scheduler.runLaterCalls);
+    }
+
     private ExecutionService service(RecordingMessages messages, RecordingCompat compat, List<Player> onlinePlayers) {
+        return service(messages, compat, onlinePlayers, new RecordingScheduler());
+    }
+
+    private ExecutionService service(RecordingMessages messages,
+                                     RecordingCompat compat,
+                                     List<Player> onlinePlayers,
+                                     RecordingScheduler scheduler) {
         DefaultExpressionService expressions = new DefaultExpressionService(null, new NoopPlaceholders());
         expressions.configure(true, 8, 4096);
-        return new DefaultExecutionService(expressions, messages, compat, new FixedAudience(onlinePlayers));
+        return new DefaultExecutionService(expressions, messages, compat, new FixedAudience(onlinePlayers), scheduler, null);
     }
 
     private Player player() {
@@ -189,6 +285,53 @@ public final class DefaultExecutionServiceTest {
         @Override
         public Iterable<Player> onlinePlayers() {
             return players;
+        }
+    }
+
+    private static final class RecordingScheduler implements SchedulerService {
+        private int runLaterCalls;
+        private long lastDelayTicks;
+        private Runnable lastTask;
+
+        @Override
+        public BukkitTask runSync(Plugin owner, Runnable task) {
+            if (task != null) {
+                task.run();
+            }
+            return null;
+        }
+
+        @Override
+        public BukkitTask runAsync(Plugin owner, Runnable task) {
+            if (task != null) {
+                task.run();
+            }
+            return null;
+        }
+
+        @Override
+        public BukkitTask runLater(Plugin owner, Runnable task, long delayTicks) {
+            runLaterCalls++;
+            lastTask = task;
+            lastDelayTicks = delayTicks;
+            return null;
+        }
+
+        @Override
+        public BukkitTask runTimer(Plugin owner, Runnable task, long delayTicks, long periodTicks) {
+            return null;
+        }
+
+        @Override
+        public void cancelTasks(Plugin owner) {
+        }
+
+        private void runLastTask() {
+            Runnable task = lastTask;
+            lastTask = null;
+            if (task != null) {
+                task.run();
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: runtime-execution-module-package-verified
+status: runtime-execution-delay-package-verified
 last_verified: 2026-04-29
 ---
 
@@ -25,7 +25,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 
 - 新增 `ExpressionService` / `RuleService` / `ActionService` 公共 API：表达式和规则只读，动作必须由业务插件显式执行。
 - 新增 `CostService` / `RewardService` 公共 API：业务插件首选通过 `CostService.validate/charge` 做经济消耗，通过 `RewardService.validate/grant` 做经济/物品奖励；当前实现委托底层 `ActionService`。
-- 新增 `ExecutionService` 公共 API：业务插件可显式执行 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory`，请求同样要求 `source / reason / traceId`；`validate` 不产生副作用，`execute` 才发送消息、播放声音或关闭 GUI。
+- 新增 `ExecutionService` 公共 API：业务插件可显式执行 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory` 和计划式 `delay`，请求同样要求 `source / reason / traceId`；`validate` 不产生副作用，`execute` 才发送消息、播放声音、关闭 GUI 或通过 scheduler 延后后续步骤。
 - 新增 `internal/runtime` 默认实现：支持 `formula`、`min/max`、`randomInt/randomDouble`、`weight`、`date/timestamp`、`papi`、`permission`、`balance`、`has`。
 - `ExpressionResult` 保留外部调用的原始表达式；`ActionService.validate` 不产生副作用；`execute` 会在校验通过后执行经济/物品动作，并按最终解析出的经济金额再次校验正数和余额，后续步骤失败时对已完成的经济扣款做 best-effort 退款。
 - `/lmcore runtime eval <玩家> <表达式>` 已作为只读诊断入口接入；`/lmcore status` 和 diagnostics 会输出 runtime 状态。
@@ -41,7 +41,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 修复 `DefaultPlayerStateSyncService` 的保存契约缺陷：`saveNow()` / `prepareTransferNow()` 在保存过程中如果业务再次 `setSnapshot()`，提交旧 snapshot 后不再无条件清掉 dirty，而是按 `entry.snapshot != snapshot` 保留下一次保存需求。
 - `LMMasterLoot` concurrent claimed smoke 已通过真实双服双玩家近同时点击；该专项同时验证了 LmCore PlayerState 在并发抽奖、target release 与 source transfer 后没有吞掉 dirty。
 - 支持 `LmSquad` 1.20.1 / Arclight smoke 时，修复 `DefaultCompatService` 对 `Material.matchMaterial(...)` 的空值/旧材质名兼容：Arclight 1.20.1 对旧材质名可能直接抛 NPE，现在会安全回退到 fallback。
-- 新增 `knowledge/11-runtime-extension-contract.md` 和 `knowledge/12-runtime-execution-module.md`：自定义变量继续走 `ExpressionService.registerProvider(...)`；内置 `ExecutionService` 只做安全玩家可见动作；任意 console/op/command/chat/kick/stp/delay 默认不开放。
+- 新增 `knowledge/11-runtime-extension-contract.md` 和 `knowledge/12-runtime-execution-module.md`：自定义变量继续走 `ExpressionService.registerProvider(...)`；内置 `ExecutionService` 只做安全玩家可见动作；`delay` 只通过 Bukkit scheduler 延后后续步骤；任意 console/op/command/chat/kick/stp 默认不开放。
 - 本轮继续收口 `Lmshop` Sprint 2：`cell-02` 曾阻塞在 BlackBoxPro action relay；随后使用 `cell-05` 重跑，relay 健康、分类 PAPI token parse 无副作用、Vault 实付、`player_currency:gold` 实付、PlayerPoints 余额不足失败和重复 token 拒绝均有运行态证据。测试后已恢复临时 jar/config/SQLite/DB 记录并释放 `cell-05`。
 
 # 已确认事实
@@ -65,14 +65,14 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `LMMasterLoot` 已覆盖转服后二次尝试不超发和两个后端近同时点击不超发；尚未做多轮 / 更多玩家 / 长时间 claimed 压测。
 - `SkinWardrobe` 已覆盖命令驱动的跨服装备状态恢复；Germ GUI 跨服打开后的预览截图和变体按钮 hit-test 仍是后续专项。
 - `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
-- runtime 第三阶段已开放安全 `ExecutionService` v1，并补齐 `messageAll/msgAll`、`actionAll/actionbarAll`、`titleAll` 这类低风险全员可见反馈；尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider、跨服传送和异步 delay 编排。
+- runtime 第三阶段已开放安全 `ExecutionService` v1，并补齐 `messageAll/msgAll`、`actionAll/actionbarAll`、`titleAll` 这类低风险全员可见反馈；本轮已补计划式 `delay`，仅通过 Bukkit scheduler 延后后续步骤，不阻塞线程。尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider 和跨服传送。
 - `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；真实 Germ 坐标点击和发货命令内部成功判定尚未关闭。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
 - 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
 
 # 当前结论
 
-PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP；第三阶段正在新增安全 `ExecutionService`，默认仍不开放任意命令执行。`Lmshop` 首个下游接入已完成代码和智能商城 `player_points` 运行态补测，但 Sprint 2 仍是 partial pass，不能标 done。
+PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP；第三阶段已新增安全 `ExecutionService`，默认仍不开放任意命令执行。`delay` 只作为安全编排步骤，原始返回值只代表前置步骤和计划接受，延迟后的失败走日志。`Lmshop` 首个下游接入已完成代码和智能商城 `player_points` 运行态补测，但 Sprint 2 仍是 partial pass，不能标 done。
 
 # 下一步
 
@@ -86,9 +86,9 @@ PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多
 
 # 验证记录
 
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，5 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，100 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，100 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，8 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用、`[delay]` validate 不调度、execute 只立即执行前置步骤并把后续放入 scheduler、非法 delay 无副作用失败。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，103 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，103 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
 - `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。

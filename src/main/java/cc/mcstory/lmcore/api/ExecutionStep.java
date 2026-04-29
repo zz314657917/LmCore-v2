@@ -12,6 +12,7 @@ public final class ExecutionStep {
         TITLE_ALL,
         SOUND,
         CLOSE_INVENTORY,
+        DELAY,
         UNSUPPORTED
     }
 
@@ -86,6 +87,10 @@ public final class ExecutionStep {
         return new ExecutionStep(Type.CLOSE_INVENTORY, "", "", "", 0, 0, 0, "", "", "", "", null);
     }
 
+    public static ExecutionStep delay(String millisExpression) {
+        return new ExecutionStep(Type.DELAY, millisExpression, "", "", 0, 0, 0, "", "", "", "", null);
+    }
+
     public static ExecutionStep unsupported(String type, String originalInput) {
         return new ExecutionStep(Type.UNSUPPORTED, "", "", "", 0, 0, 0, "", "", "", normalize(type), originalInput);
     }
@@ -152,6 +157,9 @@ public final class ExecutionStep {
         if ("close".equals(type)) {
             return new ExecutionStep(Type.CLOSE_INVENTORY, "", "", "", 0, 0, 0, "", "", "", "", original);
         }
+        if ("delay".equals(type)) {
+            return new ExecutionStep(Type.DELAY, body, "", "", 0, 0, 0, "", "", "", "", original);
+        }
         return unsupported(type, original);
     }
 
@@ -193,6 +201,10 @@ public final class ExecutionStep {
 
     public String getPitchExpression() {
         return pitchExpression;
+    }
+
+    public String getDelayMillisExpression() {
+        return text;
     }
 
     public String getUnsupportedType() {
@@ -237,7 +249,7 @@ public final class ExecutionStep {
     }
 
     private static String defaultOriginal(Type type, String text, String title, String soundName, String unsupportedType) {
-        if (type == Type.MESSAGE || type == Type.BROADCAST || type == Type.ACTION_BAR || type == Type.ACTION_BAR_ALL) {
+        if (type == Type.MESSAGE || type == Type.BROADCAST || type == Type.ACTION_BAR || type == Type.ACTION_BAR_ALL || type == Type.DELAY) {
             return type.name() + ":" + (text == null ? "" : text);
         }
         if (type == Type.TITLE || type == Type.TITLE_ALL) {

@@ -5,6 +5,16 @@ repo: LmCore-v2
 last_verified: 2026-04-29
 ---
 
+## 2026-04-29 22:17 +08:00 - ExecutionService 计划式 delay
+
+- 当前阶段：`ExecutionService` 继续只扩安全玩家可见反馈动作，本轮把 `[delay]` 从 unsupported 改为计划式延后执行。
+- 本段重点：`delay` 单位为毫秒，支持表达式渲染；`validate` 只校验不调度，`execute` 遇到 delay 后立即返回“计划已接受”，后续步骤通过 Bukkit 主线程 scheduler 继续执行。
+- 已完成：`ExecutionStep` 新增 `DELAY` 与 `[delay]` 解析；`DefaultExecutionService` 注入 `SchedulerService` 和 owner plugin；`runtime.execution.max-delay-millis` 默认 `600000`；README、runtime 合同、执行模块文档、current-task 已同步。
+- 关键决策：不使用 `Thread.sleep`，不把 delay 做成命令执行入口；原始 `ExecutionResult` 不伪装包含未来步骤结果，延迟后的失败走日志。
+- 验证记录：`mvn "-Dtest=DefaultExecutionServiceTest" test` 通过 8 tests；`mvn test` 通过 103 tests；`mvn package` 通过 103 tests，并复制 `LmCore.jar` 到本地 Paper 插件目录。
+- 遗留问题：仍未开放任意 console/op/command/chat/kick/stp、跨服传送、自定义动作 provider、权限组和经验奖励。
+- 下一步：优先选择一个下游在真实成交、开奖或任务完成链路接 `ExecutionService`；如果需要命令/权限组/经验，另开显式 reward/action 合同和验收矩阵。
+
 ## 2026-04-29 21:58 +08:00 - ExecutionService 全员反馈别名
 
 - 当前阶段：`ExecutionService` v1 继续只扩安全玩家可见反馈，不开放命令、OP、踢人、跨服或 delay。

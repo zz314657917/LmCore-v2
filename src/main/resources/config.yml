@@ -122,6 +122,8 @@ runtime:
   execution:
     # 显式执行模块，只开放安全的玩家可见动作；不包含 console/op/任意 command。
     enabled: true
+    # [delay] 使用毫秒并通过 Bukkit 主线程 scheduler 延后执行，不阻塞当前线程。
+    max-delay-millis: 600000
 
 placeholder:
   # PlaceholderAPI 是 LmCore 的硬依赖，这里只控制是否对外提供解析服务。

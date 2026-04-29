@@ -112,7 +112,7 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         this.actions = new DefaultActionService(expressions, economy, items, plugin.getLogger(), true);
         this.costs = new DefaultCostService(actions);
         this.rewards = new DefaultRewardService(actions);
-        this.execution = new DefaultExecutionService(expressions, messages, compat);
+        this.execution = new DefaultExecutionService(expressions, messages, compat, scheduler, plugin, plugin.getLogger());
         this.format = new DefaultFormatService();
         this.pagination = new DefaultPaginationService();
         this.configs = new DefaultConfigService();
@@ -328,7 +328,10 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
         expressions.reload(config);
         actions.configure(config.getBoolean("runtime.actions.log-failure", true));
-        execution.configure(config.getBoolean("runtime.execution.enabled", true));
+        execution.configure(
+                config.getBoolean("runtime.execution.enabled", true),
+                config.getLong("runtime.execution.max-delay-millis", 600000L)
+        );
         result.add("runtime: expressions=" + expressions.statusMessage()
                 + ", rules=" + rules.statusMessage()
                 + ", actions=" + actions.statusMessage()
