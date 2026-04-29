@@ -250,6 +250,32 @@ public final class DefaultExecutionServiceTest {
         assertEquals(0, scheduler.runLaterCalls);
     }
 
+    @Test
+    public void schedulerFailureReturnsStepFailureInsteadOfThrowing() {
+        RecordingMessages messages = new RecordingMessages();
+        RecordingScheduler scheduler = new RecordingScheduler();
+        scheduler.throwOnRunLater = true;
+        ExecutionService executions = service(messages, new RecordingCompat(), Collections.<Player>emptyList(), scheduler);
+        ExecutionRequest request = ExecutionRequest.of(
+                "lmcore",
+                "scheduler-failure",
+                "trace-exec-delay-scheduler-failure",
+                Arrays.asList(
+                        ExecutionStep.message("Before"),
+                        ExecutionStep.parse("[delay]1000"),
+                        ExecutionStep.message("After")
+                )
+        );
+
+        ExecutionResult result = executions.execute(ExpressionContext.forPlayer(player()), request);
+
+        assertFalse(result.isSuccess());
+        assertEquals("delay scheduling failed: scheduler offline", result.getMessage());
+        assertEquals(1, messages.sendCalls);
+        assertEquals("Before", messages.lastMessage);
+        assertEquals(1, scheduler.runLaterCalls);
+    }
+
     private ExecutionService service(RecordingMessages messages, RecordingCompat compat, List<Player> onlinePlayers) {
         return service(messages, compat, onlinePlayers, new RecordingScheduler());
     }
@@ -292,6 +318,7 @@ public final class DefaultExecutionServiceTest {
         private int runLaterCalls;
         private long lastDelayTicks;
         private Runnable lastTask;
+        private boolean throwOnRunLater;
 
         @Override
         public BukkitTask runSync(Plugin owner, Runnable task) {
@@ -312,6 +339,9 @@ public final class DefaultExecutionServiceTest {
         @Override
         public BukkitTask runLater(Plugin owner, Runnable task, long delayTicks) {
             runLaterCalls++;
+            if (throwOnRunLater) {
+                throw new IllegalStateException("scheduler offline");
+            }
             lastTask = task;
             lastDelayTicks = delayTicks;
             return null;

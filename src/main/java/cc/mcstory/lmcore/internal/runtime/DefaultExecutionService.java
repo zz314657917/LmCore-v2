@@ -242,19 +242,24 @@ public final class DefaultExecutionService implements ExecutionService {
         if (!delay.success) {
             return ExecutionStepResult.failure(step.typeName(), step.originalInput(), delay.message);
         }
-        scheduler.runLater(schedulerOwner, new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    ExecutionResult result = executeFrom(context, request, nextIndex);
-                    if (!result.isSuccess()) {
-                        logDelayedFailure(request, result.getMessage());
+        try {
+            scheduler.runLater(schedulerOwner, new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        ExecutionResult result = executeFrom(context, request, nextIndex);
+                        if (!result.isSuccess()) {
+                            logDelayedFailure(request, result.getMessage());
+                        }
+                    } catch (Throwable throwable) {
+                        logDelayedFailure(request, throwable);
                     }
-                } catch (Throwable throwable) {
-                    logDelayedFailure(request, throwable);
                 }
-            }
-        }, delay.ticks);
+            }, delay.ticks);
+        } catch (Throwable throwable) {
+            logDelayedFailure(request, throwable);
+            return ExecutionStepResult.failure(step.typeName(), step.originalInput(), "delay scheduling failed: " + rootMessage(throwable));
+        }
         return ExecutionStepResult.success(step.typeName(), step.originalInput(), delay.scheduledValue());
     }
 
@@ -440,6 +445,17 @@ public final class DefaultExecutionService implements ExecutionService {
                             + ", traceId=" + request.getTraceId(),
                     throwable);
         }
+    }
+
+    private String rootMessage(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null && current.getCause() != null) {
+            current = current.getCause();
+        }
+        if (current == null) {
+            return "unknown";
+        }
+        return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
     }
 
     interface OnlinePlayers {

@@ -86,9 +86,9 @@ PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多
 
 # 验证记录
 
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，8 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用、`[delay]` validate 不调度、execute 只立即执行前置步骤并把后续放入 scheduler、非法 delay 无副作用失败。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，103 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，103 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，9 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用、`[delay]` validate 不调度、execute 只立即执行前置步骤并把后续放入 scheduler、非法 delay 无副作用失败、scheduler 异常被包装为失败结果而不是向业务插件抛出。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，104 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，104 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
 - `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
