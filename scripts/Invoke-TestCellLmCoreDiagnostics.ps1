@@ -488,6 +488,41 @@ function Set-LmCoreConfig {
     [System.IO.File]::WriteAllText($ConfigPath, $content, [System.Text.UTF8Encoding]::new($false))
 }
 
+function Set-TestCellOperator {
+    param(
+        [object]$Cell,
+        [string]$OpsPath
+    )
+
+    $entries = @()
+    if (Test-Path -LiteralPath $OpsPath) {
+        $raw = [System.IO.File]::ReadAllText($OpsPath, [System.Text.UTF8Encoding]::new($false)).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($raw)) {
+            $entries = @($raw | ConvertFrom-Json)
+        }
+    }
+
+    $playerUuid = [string]$Cell.visitorUuid
+    $playerName = [string]$Cell.botPlayer
+    $alreadyPresent = @($entries | Where-Object {
+        ([string]$_.uuid) -eq $playerUuid -or ([string]$_.name) -eq $playerName
+    }).Count -gt 0
+    if (-not $alreadyPresent) {
+        $entries = @($entries) + @([ordered]@{
+            uuid = $playerUuid
+            name = $playerName
+            level = 4
+            bypassesPlayerLimit = $false
+        })
+    }
+
+    $dir = Split-Path -Parent $OpsPath
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($OpsPath, ($entries | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
+}
+
 function Invoke-JsonRequest {
     param(
         [string]$Uri,
@@ -675,13 +710,16 @@ try {
     $pluginDir = Join-Path $cell.serverDir "plugins"
     $jarTarget = Join-Path $pluginDir "LmCore.jar"
     $configTarget = Join-Path $pluginDir "LmCore/config.yml"
+    $opsTarget = Join-Path $cell.serverDir "ops.json"
     Save-FileSnapshot -Path $jarTarget
     Save-FileSnapshot -Path $configTarget
+    Save-FileSnapshot -Path $opsTarget
     if (-not (Test-Path -LiteralPath $pluginDir)) {
         New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null
     }
     Copy-Item -LiteralPath $CoreJar -Destination $jarTarget -Force
     Set-LmCoreConfig -ConfigPath $configTarget -ServerId $CellId -DatabaseName $diagnosticDatabaseName -Client $mysqlClient
+    Set-TestCellOperator -Cell $cell -OpsPath $opsTarget
 
     $ensureOutputPath = [System.IO.Path]::GetTempFileName()
     $ensureJob = Start-ExternalJsonJob -ScriptPath $invokeScript -Arguments @("-Mode", "ensure", "-CellId", $CellId, "-ConfigPath", $CellConfigPath) -OutputPath $ensureOutputPath
@@ -716,12 +754,17 @@ try {
     $schema = Invoke-DiagnosticCommand -Cell $cell -Command "lmcore playerstate schema" `
         -RequiredContains @("result=OK", "lmcore_player_state_session", "lmcore_player_state_revision", "lmcore_player_state_transfer") `
         -ForbiddenContains @("result=INVALID", "missing")
-    $Result.steps.commands = @($status, $schema)
+    $runtime = Invoke-DiagnosticCommand -Cell $cell -Command "lmcore runtime eval $($cell.botPlayer) {formula:100+20}" `
+        -RequiredContains @("original={formula:100+20}", "value=120")
+    $Result.steps.commands = @($status, $schema, $runtime)
     if (-not $status.ok) {
         throw "lmcore status diagnostics failed."
     }
     if (-not $schema.ok) {
         throw "lmcore playerstate schema diagnostics failed."
+    }
+    if (-not $runtime.ok) {
+        throw "lmcore runtime eval diagnostics failed."
     }
     $Result.ok = $true
 } catch {

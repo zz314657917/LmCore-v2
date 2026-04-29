@@ -2,7 +2,7 @@
 title: Current Focus
 type: status
 repo: LmCore-v2
-last_verified: 2026-04-28
+last_verified: 2026-04-29
 ---
 
 # 当前默认关注点
@@ -21,6 +21,7 @@ last_verified: 2026-04-28
 - Bukkit 侧已经同时暴露 `LmCoreApi` 与 PlaceholderAPI 入口，适合强依赖和弱依赖两类下游插件。
 - runtime 表达式不能产生副作用；GUI、PAPI、预览文本、条件说明都只能调用 `ExpressionService.render/evaluate` 或 `RuleService.evaluate`。
 - `ActionService.validate` 不产生副作用；`ActionService.execute` 才允许通过 `EconomyService` 和 `ItemService` 执行经济/物品动作，执行阶段会按最终解析出的经济金额再次校验正数和余额，失败时会对已完成的经济扣款做 best-effort 退款。
+- `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 `/lmcore runtime eval <玩家> {formula:100+20}` 纳入真实 test-cell 诊断 smoke；脚本会临时写入并恢复 `ops.json`，因此可稳定验证管理员诊断命令而不污染 cell 基线。
 - `LmCore` 已内建 `logs/` 目录日志清理：
   - 只处理服务端根目录 `logs/` 的直接子文件
   - 匹配 `*.log`、`*.log.gz`

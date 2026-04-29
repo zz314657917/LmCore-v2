@@ -1,8 +1,8 @@
 ---
 title: Current Task
 type: task
-status: lmcore-v2-foundation-adapters-verified
-last_verified: 2026-04-28
+status: lmcore-v2-runtime-smoke-verified
+last_verified: 2026-04-29
 ---
 
 # 背景
@@ -27,6 +27,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 新增 `internal/runtime` 默认实现：支持 `formula`、`min/max`、`randomInt/randomDouble`、`weight`、`date/timestamp`、`papi`、`permission`、`balance`、`has`。
 - `ExpressionResult` 保留外部调用的原始表达式；`ActionService.validate` 不产生副作用；`execute` 会在校验通过后执行经济/物品动作，并按最终解析出的经济金额再次校验正数和余额，后续步骤失败时对已完成的经济扣款做 best-effort 退款。
 - `/lmcore runtime eval <玩家> <表达式>` 已作为只读诊断入口接入；`/lmcore status` 和 diagnostics 会输出 runtime 状态。
+- `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 runtime eval 纳入真实 test-cell 诊断 smoke；脚本会临时给 bot 玩家写入 `ops.json` 并通过 snapshot 恢复，避免管理员诊断命令因权限不足误判。
 - `README.md`、`src/main/resources/config.yml`、`knowledge/05-current-focus.md` 已同步“表达式无副作用、动作显式执行”的边界。
 - 新增 `scripts/Invoke-PlayerStateV2LmWikiBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2LmWikiBcHook.ps1`，把 `LmWiki` 作为首个真实业务多服 smoke 场景。
 - 扩展 `F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/Run-TestCellBcSmoke.ps1`：支持 before/after transfer hook、外部 prepare/restore 复用，以及 helper jar 清理等待/重试。
@@ -64,21 +65,23 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 
 # 当前结论
 
-PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。当前阶段可以转为“多轮并发压测 / 失败注入 / 慢速 release 阶段选择”。
+PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，可以开始选择首个下游插件接入表达式/规则/显式动作边界。
 
 # 下一步
 
-1. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
-2. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
-3. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
-4. 单独复核 `DefaultPlayerStateSyncServiceTest.releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 的时序稳定性，避免偶发失败影响后续自动 smoke。
-5. 如继续找下一批 V2 接入对象，优先从任务进度、等级、解锁、统计值这类玩家个人 snapshot 插件筛选；不要把“需要数据库”的插件自动列为 PlayerState 候选。
+1. 如果继续 runtime 计划，优先选 `Lmshop` 做首个下游接入：GUI/预览只用 `ExpressionService` / `RuleService`，购买确认才调用 `ActionService.execute`。
+2. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
+3. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
+4. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
+5. 单独复核 `DefaultPlayerStateSyncServiceTest.releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 的时序稳定性，避免偶发失败影响后续自动 smoke。
+6. 如继续找下一批 V2 接入对象，优先从任务进度、等级、解锁、统计值这类玩家个人 snapshot 插件筛选；不要把“需要数据库”的插件自动列为 PlayerState 候选。
 
 # 验证记录
 
 - `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
+- `F:/mcplugins/LmCore-v2/scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-01 -SkipBuild -Json`: 通过，`ok=true`；`lmcore status`、`lmcore playerstate schema`、`lmcore runtime eval zzzderk {formula:100+20}` 三个命令均通过，runtime 断言命中 `original={formula:100+20}` 与 `value=120`；cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，70 tests。
 - `F:/mcplugins/LmCore-v2/waterfall-bridge`: `mvn package` 通过，10 tests。
 - `F:/mcplugins/SkinWardrobe`: `mvn package -DskipTests` 通过，产物 `target/LmSkinWardrobe-1.0.0.jar`。

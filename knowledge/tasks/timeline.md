@@ -2,8 +2,17 @@
 title: Project Timeline
 type: timeline
 repo: LmCore-v2
-last_verified: 2026-04-28
+last_verified: 2026-04-29
 ---
+
+## 2026-04-29 12:03 +08:00 - Runtime test-cell 诊断 smoke 通过
+
+- 当前阶段：`codex/legendcore` 已合并到 `main`，runtime 公共底座进入真实 test-cell 诊断验证。
+- 本段重点：`scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 现在会在 `lmcore status`、`lmcore playerstate schema` 之外额外执行 `/lmcore runtime eval <玩家> {formula:100+20}`，验证命令入口和只读表达式计算。
+- 已完成：诊断脚本会临时给 bot 玩家写入 `ops.json` 并通过 snapshot 恢复，避免管理员命令因权限不足被误判为 runtime 失败。
+- 验证记录：`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-01 -SkipBuild -Json` 通过，`ok=true`；`lmcore runtime eval zzzderk {formula:100+20}` 命中 `original={formula:100+20}` 与 `value=120`。
+- 收尾记录：`cell-01` 无租约，`25570/38080/38081` 无监听，`ops.json=[]` 已恢复；脚本 cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
+- 下一步：优先把 `Lmshop` 作为首个下游 runtime 接入样本，确保 GUI/预览只读、购买确认才调用 `ActionService.execute`。
 
 ## 2026-04-28 19:55 +08:00 - ItemService 物品库兼容 MM/NI
 
