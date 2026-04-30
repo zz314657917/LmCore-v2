@@ -26,6 +26,7 @@ public final class DefaultAiService implements AiService {
     private static final String DEFAULT_USER_AGENT = "okhttp/4.12.0";
     private static final String WIRE_API_CHAT_COMPLETIONS = "chat_completions";
     private static final String WIRE_API_RESPONSES = "responses";
+    private static final int MAX_ERROR_BODY_LENGTH = 500;
 
     private final JavaPlugin plugin;
     private final JsonService json;
@@ -237,7 +238,7 @@ public final class DefaultAiService implements AiService {
             int status = connection.getResponseCode();
             String response = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
             if (status >= 400) {
-                throw new IOException("AI request failed, http=" + status + ", body=" + response);
+                throw new IOException("AI request failed, http=" + status + ", body=" + summarizeErrorBody(response));
             }
             return response;
         } finally {
@@ -245,6 +246,17 @@ public final class DefaultAiService implements AiService {
                 connection.disconnect();
             }
         }
+    }
+
+    private String summarizeErrorBody(String response) {
+        if (response == null || response.trim().isEmpty()) {
+            return "";
+        }
+        String normalized = response.replace('\r', ' ').replace('\n', ' ').trim();
+        if (normalized.length() <= MAX_ERROR_BODY_LENGTH) {
+            return normalized;
+        }
+        return normalized.substring(0, MAX_ERROR_BODY_LENGTH) + "...(truncated " + (normalized.length() - MAX_ERROR_BODY_LENGTH) + " chars)";
     }
 
     private AiResponse parseResponse(String raw) throws IOException {

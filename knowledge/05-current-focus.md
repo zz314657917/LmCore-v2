@@ -2,7 +2,7 @@
 title: Current Focus
 type: status
 repo: LmCore-v2
-last_verified: 2026-04-29
+last_verified: 2026-04-30
 ---
 
 # 当前默认关注点
@@ -10,6 +10,7 @@ last_verified: 2026-04-29
 - `LmCore` 当前已经从“公共工具集合”扩展成“统一服务入口 + 轻量运维能力 + 跨服基础设施”。
 - `waterfall-bridge` 继续负责 `serverId / serverGroup` 的稳定识别，并承载玩家状态转服屏障；任何改动都要先评估下游插件兼容性。
 - `LmCore` 现已内建通用 `RedisEventService`，统一托管 Redis 连接、订阅、重连、主线程分发和 `/lmcore status` 可见性，但不承载任何业务 payload 语义。
+- `PlayerDirectoryService` 的 bridge 在线列表查询必须守住 Bukkit 主线程边界：主线程只读缓存或本服 fallback，并把 bridge socket 查询放到异步刷新。
 - `LmCore` 新增 runtime 规则计算边界：`ExpressionService` / `RuleService` 只做只读计算和判断，真实扣款、发奖、发物品必须由业务插件显式调用 `CostService` / `RewardService` 或底层 `ActionService`；玩家可见反馈类动作通过 `ExecutionService` 显式执行。
 
 # 本轮稳定结论
@@ -22,13 +23,17 @@ last_verified: 2026-04-29
 - runtime 表达式不能产生副作用；GUI、PAPI、预览文本、条件说明都只能调用 `ExpressionService.render/evaluate` 或 `RuleService.evaluate`。
 - `ActionService.validate` 不产生副作用；`ActionService.execute` 才允许通过 `EconomyService` 和 `ItemService` 执行经济/物品动作，执行阶段会按最终解析出的经济金额再次校验正数和余额，失败时会对已完成的经济扣款做 best-effort 退款。`CostService` / `RewardService` 已作为第二阶段首选 API 接入，当前是 action-backed 薄封装。
 - `ExecutionService` 已作为第三阶段安全执行模块接入：v1 支持 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory` 和计划式 `[delay]`；`delay` 只通过 Bukkit scheduler 延后后续步骤，不阻塞线程，不执行命令。`[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[stp]` 仍会被解析为 unsupported 并在 validate 阶段明确失败。
+- 首批可调用 `ExecutionService` 的下游为 `Lmshop`、`LMMasterLoot`、`LmVIP`、`LmBattlePass` 和 `LmQuestTracker`，当前均已完成代码级接入与构建验证；`Lmshop` 仍缺真实 Germ 点击，其余下游仍缺 test-cell/客户端真实反馈 smoke。
+- `/lmcore reload` 不应在数据库 profile 配置未变化且旧状态可用时重建 Hikari 连接池；`DefaultDatabaseService` 现在按 `ProfileSettings` 等价比较复用旧 `ProfileState`。
+- PlayerState coordinator schema 初始化按数据库去重，不再按每个 `StateHandle` 重复执行；snapshot 仍是引用语义，业务插件应传不可变对象或防御性副本。
+- AI HTTP 错误日志和异常只保留截断后的响应摘要，不能把第三方完整 error body 回显给命令或业务日志。
 - `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 `/lmcore runtime eval <玩家> {formula:100+20}` 纳入真实 test-cell 诊断 smoke；脚本会临时写入并恢复 `ops.json`，因此可稳定验证管理员诊断命令而不污染 cell 基线。
 - `LmCore` 已内建 `logs/` 目录日志清理：
   - 只处理服务端根目录 `logs/` 的直接子文件
   - 匹配 `*.log`、`*.log.gz`
   - 排除 `latest.log` 和 `*.lck`
 - `LmCore` 已内建通用 Redis 事件层：
-  - 单频道、单信封、精确 `topic` 分发
+  - 单频道、单信封，topic 支持精确匹配和 `*` glob 通配订阅，例如 `player.*`
   - Redis I/O 在线程中处理，业务回调统一切回 Bukkit 主线程
   - 下游插件只应自定义自己的 `topic + payloadJson`
 - 现有 `config.yml` 在插件启动和 `/lmcore reload` 时会自动补齐缺失默认项，但不会覆盖用户已有值。

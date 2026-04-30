@@ -81,6 +81,15 @@ last_verified: 2026-04-29
 
 不建议下游把库存、订单、claimed、限购、发货结果等业务真相放进 `ExecutionService`；这些仍归业务插件自己的数据库或状态服务维护。
 
+## 当前接入状态
+
+- `Lmshop`：已完成代码级接入。购买反馈只在扣款成功、发货命令派发、订单写入 `DELIVERY_DISPATCHED` 后触发；适配器先 `validate(...)` 再 `execute(...)`，默认配置关闭，未覆盖真实 Germ 点击。
+- `LMMasterLoot`：已完成代码级接入。抽奖反馈只在真实发奖和中奖记录写入后触发；默认普通 actionbar 可用，稀有全员公告关闭，未覆盖 test-cell 真实反馈 smoke。
+- `LmVIP`：已完成代码级接入。反射调用 `ExecutionService`，只在充值入账、等级变化、奖励领取成功、手动权益刷新成功后触发；已补配置解析与构建验证，未覆盖运行态反馈 smoke。
+- `LmBattlePass`：已完成代码级接入。领奖记录保存成功后才触发 `reward-claim`，调用顺序为 `validate(...)` 再 `execute(...)`；生成产物已包含 `softdepend: LmCore`，未覆盖运行态领奖反馈 smoke。
+- `LmQuestTracker`：已完成代码级接入。Chemdah `QuestEvents.Complete.Post` 后触发任务完成反馈，适配器先 `validate(...)` 再 `execute(...)`，`LmCore` 缺失时降级 no-op；已补 `source/reason/steps` 配置解析测试，未覆盖真实 Chemdah 完成反馈 smoke。
+- 下一批建议：后续业务如活动、抽奖、任务扩展仍只接“确定成功后的玩家可见反馈”；仍不建议把命令奖励或权限组发放塞进 `ExecutionService` v1。
+
 ## 验证入口
 
 - `mvn "-Dtest=DefaultExecutionServiceTest" test`

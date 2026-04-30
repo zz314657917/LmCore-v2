@@ -2,8 +2,50 @@
 title: Project Timeline
 type: timeline
 repo: LmCore-v2
-last_verified: 2026-04-29
+last_verified: 2026-04-30
 ---
+
+## 2026-04-30 09:45 +08:00 - Redis 事件总线 wildcard topic
+
+- 当前阶段：`LmCore-v2` 事件总线保持轻量 pub/sub 边界，不升级为持久化消息队列或业务真相源。
+- 本段重点：按新决策补齐 `RedisEventService` 的 topic 通配订阅，让 `player.*` 这类 namespace 聚合订阅真实可用。
+- 已完成：`RedisTopicRoutingRules.matches(...)` 从仅精确相等扩展为无 `*` 时精确匹配、有 `*` 时大小写不敏感 glob 匹配；`DefaultRedisEventService.dispatch(...)` 从只查 envelope topic 精确 bucket 改为遍历所有订阅桶并按 routing rules 过滤。
+- API 合同：`RedisEventService.subscribe(...)` Javadoc 明确 `player.*` 可收到 `player.login` / `player.server-change`；业务关键逻辑仍建议订阅精确 topic，wildcard 更适合日志、监控、缓存失效和玩家 namespace 聚合。
+- 验证记录：先跑 `mvn "-Dtest=RedisTopicRoutingRulesTest,DefaultRedisEventServiceTest" test` 得到预期红测：`player.*` 不匹配且 dispatch 不投递 wildcard；实现后同一命令通过 3 tests，`mvn test` 通过 112 tests。
+- 未覆盖：本轮只做单元级 dispatch 验证，未连接真实 Redis，也未跑 test-cell 跨服 pub/sub smoke。
+
+## 2026-04-30 02:34 +08:00 - 公共服务 review hardening
+
+- 当前阶段：`LmCore-v2` 本轮不扩 runtime 能力，按 review findings 收口公共服务的线程、连接池、schema 初始化、snapshot 合同和错误输出边界。
+- 本段重点：修复 5 个已确认问题，不改 Redis 精确 topic 分发模型。
+- `PlayerDirectoryService`：`listOnlinePlayers()` 在 Bukkit 主线程不再直接发 bridge socket connect/read；主线程优先返回有效 bridge cache，无缓存时返回本服 local fallback 并异步刷新。新增 `server.proxy-bridge.player-directory-cache-ttl-ms`，默认 `1000ms`；调度器异常不会让刷新标记永久卡住。
+- `DefaultDatabaseService`：`ProfileSettings` 增加等价比较，`ProfileState` 保存 settings 副本；`reload()` 遇到未变且可用的 profile 直接复用旧连接池，避免无配置变化时 Hikari pool churn。
+- `DefaultPlayerStateSyncService`：coordinator schema ready 从每个 handle 提升到 service 级 `coordinatorKey(database)` 缓存，同一数据库多个 handle 只跑一次协调表 DDL/schema 检查；`shutdown()` 会清空该缓存。
+- `PlayerState` snapshot 合同：`PlayerStateHandle` / `PlayerStateStore` Javadoc 明确 LmCore 不 clone `T`，调用方应传不可变对象或防御性副本，store 不应保留或 mutate 引用。
+- `DefaultAiService`：HTTP 4xx/5xx 异常不再携带完整响应体，body 统一折行并限制到 500 字符，避免 `/lmcore testai` 或业务日志泄漏完整上游错误上下文。
+- 验证记录：`mvn "-Dtest=DefaultPlayerDirectoryServiceTest" test` 通过 3 tests；`mvn "-Dtest=DefaultPlayerDirectoryServiceTest,DefaultDatabaseServiceTest,DefaultAiServiceTest,DefaultPlayerStateSyncServiceTest" test` 通过 51 tests；`mvn test` 通过 110 tests。
+- 未覆盖：本轮未部署 test-cell，也未做真实 Waterfall bridge socket 或真实 AI provider smoke；如要发测试服，需要另跑本地部署/运行态 smoke。
+
+## 2026-04-29 23:30 +08:00 - 扩展首批 ExecutionService 下游接入
+
+- 当前阶段：`ExecutionService` v1 继续保持安全玩家可见反馈边界，不新增命令、OP、权限组、经验、自定义动作 provider 或跨服传送。
+- 本段重点：在 `Lmshop`、`LMMasterLoot` 之外，安排并复核 `LmVIP`、`LmBattlePass`、`LmQuestTracker` 三个优先插件接入。
+- `LmVIP`：反射调用 LmCore `ExecutionService`，只在充值入账、VIP 等级变化、奖励领取成功、手动权益刷新成功后触发；本轮修复了默认 `config.yml` 中注释吞掉 YAML key 的问题，并确认构建通过。
+- `LmBattlePass`：领奖记录保存成功后触发 `reward-claim`；本轮补上 `validate(...)` 先于 `execute(...)`，并在 TabooLib 描述里生成 `softdepend: LmCore`。
+- `LmQuestTracker`：Chemdah `QuestEvents.Complete.Post` 后触发任务完成反馈；本轮修复 `enabled` 被注释吞掉的问题，让 `source` 配置实际参与 `ExecutionRequest`，并补齐 `validate(...) -> execute(...)` 顺序。
+- `Lmshop` 复核补丁：购买反馈适配器补齐 `validate(...) -> execute(...)` 顺序，校验失败不会触发执行，也不回滚已成功订单。
+- 验证记录：`LmVIP` 定向反馈测试、全量测试和 `build` 通过；`LmBattlePass` 定向反馈测试、全量测试和 `build` 通过，产物 `plugin.yml` 含 `softdepend: LmCore`；`LmQuestTracker` 定向测试 4 tests、全量 `mvn test` 41 tests、`mvn package -DskipTests` 均通过；`Lmshop` 定向测试 19 tests、全量 `mvn test` 55 tests、`mvn package -DskipTests` 均通过。
+- 未覆盖：三者均未跑 test-cell/客户端真实反馈 smoke；本轮只确认代码级成功路径、构建与配置边界。
+
+## 2026-04-29 22:49 +08:00 - 首批下游 ExecutionService 接入复核
+
+- 当前阶段：`ExecutionService` v1 已完成首批下游代码级接入验证。
+- 本段重点：给优先接入插件安排 worker 并做主线程复核；本轮不再扩大 `LmCore-v2` 的执行能力，不开放任意命令。
+- `Lmshop`：购买反馈只在订单写成 `DELIVERY_DISPATCHED` 后执行，配置 `categoryShop.purchaseFeedback.enabled=false` 默认关闭；GUI/PAPI/token 渲染仍只读。
+- `LMMasterLoot`：抽奖反馈只在真实发奖和中奖记录写入后执行；默认只开玩家 actionbar，稀有全员公告默认关闭。
+- 自检记录：`LmCore-v2 mvn -Dtest=DefaultExecutionServiceTest test` 通过 9 tests，`mvn test` / `mvn package` 均通过 104 tests；`Lmshop` 定向测试 18 tests、全量 54 tests、package 通过；`LMMasterLoot` 定向测试 10 tests、全量 16 tests、package 通过。
+- 修正记录：复核 `LMMasterLoot` 时修复一条 reward-pack 耗尽重试提示的乱码文本。
+- 未覆盖：两个下游的真实 test-cell / 客户端反馈触发 smoke 尚未执行；`Lmshop` Sprint 2 真实 Germ 点击仍未关闭。
 
 ## 2026-04-29 22:17 +08:00 - ExecutionService 计划式 delay
 

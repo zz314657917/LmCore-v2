@@ -215,11 +215,16 @@ public final class DefaultRedisEventService implements RedisEventService {
             return;
         }
 
-        CopyOnWriteArrayList<SubscriptionImpl> handlers = subscriptions.get(envelope.topic().trim());
+        for (CopyOnWriteArrayList<SubscriptionImpl> handlers : subscriptions.values()) {
+            dispatchToHandlers(handlers, envelope);
+        }
+    }
+
+    private void dispatchToHandlers(CopyOnWriteArrayList<SubscriptionImpl> handlers, final RedisEventEnvelope envelope) {
         if (handlers == null || handlers.isEmpty()) {
             return;
         }
-        for (SubscriptionImpl subscription : handlers) {
+        for (final SubscriptionImpl subscription : handlers) {
             if (subscription.closed()) {
                 continue;
             }

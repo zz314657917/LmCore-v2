@@ -17,6 +17,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.logging.Level;
 
@@ -45,6 +46,11 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
             String profileName = entry.getKey();
             ProfileSettings settings = entry.getValue();
             ProfileState oldState = current.get(profileName);
+            if (oldState != null && oldState.canReuse(settings)) {
+                nextProfiles.put(profileName, oldState);
+                messages.add(reloadMessage(profileName, oldState.statusMessage + ", unchanged"));
+                continue;
+            }
             try {
                 ProfileState nextState = buildProfileState(profileName, settings);
                 nextProfiles.put(profileName, nextState);
@@ -56,7 +62,7 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
                     nextProfiles.put(profileName, oldState);
                     messages.add(reloadMessage(profileName, "failed, " + rootMessage(exception) + ", keeping previous " + oldState.statusMessage));
                 } else {
-                    ProfileState failedState = ProfileState.failed(profileName, "failed, " + rootMessage(exception));
+                    ProfileState failedState = ProfileState.failed(profileName, "failed, " + rootMessage(exception), settings);
                     nextProfiles.put(profileName, failedState);
                     messages.add(reloadMessage(profileName, failedState.statusMessage));
                 }
@@ -200,7 +206,7 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
         }
         ProfileState fallback = current.get(DEFAULT_PROFILE);
         if (fallback == null) {
-            fallback = ProfileState.disabled(DEFAULT_PROFILE, "disabled by config");
+            fallback = ProfileState.disabled(DEFAULT_PROFILE, "disabled by config", null);
         }
         return new ResolvedProfile(DEFAULT_PROFILE, fallback, !DEFAULT_PROFILE.equals(normalized));
     }
@@ -310,7 +316,7 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
 
     private ProfileState buildProfileState(String profileName, ProfileSettings settings) throws SQLException {
         if (!settings.enabled) {
-            return ProfileState.disabled(profileName, "disabled by config");
+            return ProfileState.disabled(profileName, "disabled by config", settings);
         }
 
         String selectedDriver = selectDriver(settings.driver);
@@ -344,7 +350,7 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
             dataSource.close();
             throw exception;
         }
-        return ProfileState.available(profileName, dataSource, jdbcUrl, selectedDriver);
+        return ProfileState.available(profileName, dataSource, jdbcUrl, selectedDriver, settings);
     }
 
     private void closeRemovedProfiles(Map<String, ProfileState> oldProfiles, Map<String, ProfileState> newProfiles) {
@@ -458,7 +464,7 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
 
     private Map<String, ProfileState> initialProfiles() {
         LinkedHashMap<String, ProfileState> values = new LinkedHashMap<String, ProfileState>();
-        values.put(DEFAULT_PROFILE, ProfileState.disabled(DEFAULT_PROFILE, "disabled by config"));
+        values.put(DEFAULT_PROFILE, ProfileState.disabled(DEFAULT_PROFILE, "disabled by config", null));
         return Collections.unmodifiableMap(values);
     }
 
@@ -516,6 +522,37 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
             settings.leakDetectionThresholdMs = 0L;
             return settings;
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof ProfileSettings)) {
+                return false;
+            }
+            ProfileSettings that = (ProfileSettings) other;
+            return enabled == that.enabled
+                    && port == that.port
+                    && maximumPoolSize == that.maximumPoolSize
+                    && minimumIdle == that.minimumIdle
+                    && connectionTimeoutMs == that.connectionTimeoutMs
+                    && idleTimeoutMs == that.idleTimeoutMs
+                    && maxLifetimeMs == that.maxLifetimeMs
+                    && leakDetectionThresholdMs == that.leakDetectionThresholdMs
+                    && Objects.equals(driver, that.driver)
+                    && Objects.equals(host, that.host)
+                    && Objects.equals(database, that.database)
+                    && Objects.equals(username, that.username)
+                    && Objects.equals(password, that.password)
+                    && Objects.equals(params, that.params);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(enabled, driver, host, port, database, username, password, params,
+                    maximumPoolSize, minimumIdle, connectionTimeoutMs, idleTimeoutMs, maxLifetimeMs, leakDetectionThresholdMs);
+        }
     }
 
     private static final class ProfileState {
@@ -525,26 +562,38 @@ public final class DefaultDatabaseService implements DatabaseService, DatabaseRe
         private final String jdbcUrl;
         private final String driverClassName;
         private final String statusMessage;
+        private final ProfileSettings settings;
 
-        private ProfileState(String profileName, boolean enabled, HikariDataSource dataSource, String jdbcUrl, String driverClassName, String statusMessage) {
+        private ProfileState(String profileName, boolean enabled, HikariDataSource dataSource, String jdbcUrl, String driverClassName, String statusMessage, ProfileSettings settings) {
             this.profileName = profileName;
             this.enabled = enabled;
             this.dataSource = dataSource;
             this.jdbcUrl = jdbcUrl;
             this.driverClassName = driverClassName;
             this.statusMessage = statusMessage;
+            this.settings = settings == null ? null : new ProfileSettings(settings);
         }
 
-        private static ProfileState available(String profileName, HikariDataSource dataSource, String jdbcUrl, String driverClassName) {
-            return new ProfileState(profileName, true, dataSource, jdbcUrl, driverClassName, "available, driver=" + driverClassName);
+        private static ProfileState available(String profileName, HikariDataSource dataSource, String jdbcUrl, String driverClassName, ProfileSettings settings) {
+            return new ProfileState(profileName, true, dataSource, jdbcUrl, driverClassName, "available, driver=" + driverClassName, settings);
         }
 
-        private static ProfileState disabled(String profileName, String statusMessage) {
-            return new ProfileState(profileName, false, null, "", "", statusMessage);
+        private static ProfileState disabled(String profileName, String statusMessage, ProfileSettings settings) {
+            return new ProfileState(profileName, false, null, "", "", statusMessage, settings);
         }
 
-        private static ProfileState failed(String profileName, String statusMessage) {
-            return new ProfileState(profileName, true, null, "", "", statusMessage);
+        private static ProfileState failed(String profileName, String statusMessage, ProfileSettings settings) {
+            return new ProfileState(profileName, true, null, "", "", statusMessage, settings);
+        }
+
+        private boolean canReuse(ProfileSettings desiredSettings) {
+            if (settings == null || desiredSettings == null || !settings.equals(desiredSettings)) {
+                return false;
+            }
+            if (!desiredSettings.enabled) {
+                return !enabled || dataSource == null || dataSource.isClosed();
+            }
+            return enabled && dataSource != null && !dataSource.isClosed();
         }
     }
 

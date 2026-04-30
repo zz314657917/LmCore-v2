@@ -24,6 +24,8 @@ server:
     read-timeout-ms: 3000
     # 定时向代理刷新一次，单位秒。桥接异常时会保留上一次成功结果或本地 fallback。
     refresh-interval-seconds: 60
+    # PlayerDirectoryService 主线程查询优先返回缓存或本服 fallback；该值控制桥接在线列表缓存有效期。
+    player-directory-cache-ttl-ms: 1000
     # 开启后 display-name 也会直接跟随 Waterfall 子服名。
     sync-display-name-with-proxy-id: false
 

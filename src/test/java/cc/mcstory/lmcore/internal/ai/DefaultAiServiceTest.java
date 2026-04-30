@@ -73,6 +73,23 @@ public final class DefaultAiServiceTest {
                 exchange.close();
             }
         });
+        server.createContext("/v1/fail/chat/completions", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                StringBuilder builder = new StringBuilder();
+                builder.append("{\"error\":{\"message\":\"upstream rejected request\",");
+                builder.append("\"request\":\"");
+                for (int index = 0; index < 900; index++) {
+                    builder.append('x');
+                }
+                builder.append("SECRET_CONTEXT_SHOULD_NOT_LEAK\"}}");
+                byte[] body = builder.toString().getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(500, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            }
+        });
         server.start();
     }
 
@@ -126,6 +143,29 @@ public final class DefaultAiServiceTest {
         assertEquals(4, response.getPromptTokens());
         assertEquals(2, response.getCompletionTokens());
         assertEquals(6, response.getTotalTokens());
+    }
+
+    @Test
+    public void httpErrorShouldNotExposeFullResponseBody() {
+        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler());
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("ai.enabled", true);
+        config.set("ai.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/fail");
+        config.set("ai.api-key", "fac-test-key");
+        config.set("ai.model", "gpt-5.4");
+        service.reload(config);
+
+        try {
+            service.chat("hello");
+        } catch (IOException exception) {
+            String message = exception.getMessage();
+            assertTrue(message.contains("AI request failed, http=500"));
+            assertTrue(message.contains("body="));
+            assertTrue(message.length() < 650);
+            assertTrue(!message.contains("SECRET_CONTEXT_SHOULD_NOT_LEAK"));
+            return;
+        }
+        throw new AssertionError("AI request should fail");
     }
 
     private SchedulerService noOpScheduler() {

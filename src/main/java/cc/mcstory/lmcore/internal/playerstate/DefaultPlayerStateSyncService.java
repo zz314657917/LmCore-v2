@@ -93,6 +93,8 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private final BooleanSupplier primaryThreadChecker;
     private final AtomicInteger workerCounter = new AtomicInteger();
     private final ConcurrentMap<String, StateHandleImpl<?>> handles = new ConcurrentHashMap<String, StateHandleImpl<?>>();
+    private final ConcurrentMap<String, Boolean> coordinatorTablesReady = new ConcurrentHashMap<String, Boolean>();
+    private final Object coordinatorTablesLock = new Object();
     private volatile long defaultHandoffWaitMillis = PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS;
     private volatile long defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
     private volatile int queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
@@ -445,6 +447,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         }
         stopLeaseHeartbeat();
         stopTransferReaper();
+        coordinatorTablesReady.clear();
         for (StateHandleImpl<?> handle : handles.values()) {
             handle.clearLocalState();
         }
@@ -845,8 +848,6 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         private final PlayerStateSyncOptions options;
         private final ConcurrentMap<UUID, Entry<T>> entries = new ConcurrentHashMap<UUID, Entry<T>>();
         private final ConcurrentMap<UUID, CompletableFuture<?>> playerOperations = new ConcurrentHashMap<UUID, CompletableFuture<?>>();
-        private volatile boolean coordinatorTablesReady;
-        private volatile String coordinatorTablesReadyKey = "";
 
         private StateHandleImpl(String pluginKey, PlayerStateStore<T> store, PlayerStateSyncOptions options) {
             this.pluginKey = pluginKey;
@@ -1849,11 +1850,11 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
         private void ensureCoordinatorTables(DatabaseService database) {
             String coordinatorKey = coordinatorKey(database);
-            if (coordinatorTablesReady && coordinatorKey.equals(coordinatorTablesReadyKey)) {
+            if (DefaultPlayerStateSyncService.this.coordinatorTablesReady.containsKey(coordinatorKey)) {
                 return;
             }
-            synchronized (this) {
-                if (coordinatorTablesReady && coordinatorKey.equals(coordinatorTablesReadyKey)) {
+            synchronized (coordinatorTablesLock) {
+                if (DefaultPlayerStateSyncService.this.coordinatorTablesReady.containsKey(coordinatorKey)) {
                     return;
                 }
                 try (Connection connection = openConnection(database)) {
@@ -1891,8 +1892,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                                     + report.problemSummary());
                         }
                     }
-                    coordinatorTablesReady = true;
-                    coordinatorTablesReadyKey = coordinatorKey;
+                    DefaultPlayerStateSyncService.this.coordinatorTablesReady.put(coordinatorKey, Boolean.TRUE);
                 } catch (Exception exception) {
                     throw new IllegalStateException("Failed to initialize player-state coordination tables for " + pluginKey + "/" + stateKey(), exception);
                 }

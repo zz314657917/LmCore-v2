@@ -773,6 +773,35 @@ public class DefaultPlayerStateSyncServiceTest {
     }
 
     @Test
+    public void coordinatorTablesAreInitializedOncePerDatabaseForMultipleHandles() throws Exception {
+        CountingCoordinatorSchemaDatabaseService countingDatabase =
+                new CountingCoordinatorSchemaDatabaseService(new TestDatabaseService(jdbcUrl, true));
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                new SingleServiceDatabaseRegistry(countingDatabase),
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        org.bukkit.plugin.Plugin owner = fakePlugin("LmSkillView");
+        PlayerStateHandle<Map<String, Integer>> levels = service.register(
+                owner,
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+        PlayerStateHandle<Map<String, Integer>> titles = service.register(
+                owner,
+                new SkillTitlesStore(),
+                new PlayerStateSyncOptions("skill-title-levels", false, true, 3000L)
+        );
+
+        assertEquals(PlayerStateLoadState.READY, levels.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        assertEquals(PlayerStateLoadState.READY, titles.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+
+        assertEquals(1, countingDatabase.sessionTableCreateCount());
+    }
+
+    @Test
     public void transferReaperExpiresOpenIntentsAndUpdatesStatus() throws Exception {
         DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
                 fakePlugin("LmCore"),
@@ -2192,6 +2221,107 @@ public class DefaultPlayerStateSyncServiceTest {
             return (Statement) Proxy.newProxyInstance(
                     getClass().getClassLoader(),
                     new Class<?>[]{statementInterface},
+                    handler
+            );
+        }
+
+        private Object invokeTarget(Object target, Method method, Object[] args) throws Throwable {
+            try {
+                return method.invoke(target, args);
+            } catch (InvocationTargetException exception) {
+                throw exception.getTargetException();
+            }
+        }
+    }
+
+    private static final class CountingCoordinatorSchemaDatabaseService implements DatabaseService {
+        private final TestDatabaseService delegate;
+        private final AtomicInteger sessionTableCreates = new AtomicInteger();
+
+        private CountingCoordinatorSchemaDatabaseService(TestDatabaseService delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean isEnabled() {
+            return delegate.isEnabled();
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return delegate.isAvailable();
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            return wrapConnection(delegate.getConnection());
+        }
+
+        @Override
+        public boolean testConnection() {
+            return delegate.testConnection();
+        }
+
+        @Override
+        public String jdbcUrl() {
+            return delegate.jdbcUrl();
+        }
+
+        @Override
+        public String driverClassName() {
+            return delegate.driverClassName();
+        }
+
+        @Override
+        public String statusMessage() {
+            return delegate.statusMessage();
+        }
+
+        private int sessionTableCreateCount() {
+            return sessionTableCreates.get();
+        }
+
+        private Connection wrapConnection(Connection connection) {
+            InvocationHandler handler = new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    Object result = invokeTarget(connection, method, args);
+                    if (result instanceof Statement && createsStatement(method.getName())) {
+                        return wrapStatement((Statement) result);
+                    }
+                    return result;
+                }
+            };
+            return (Connection) Proxy.newProxyInstance(
+                    getClass().getClassLoader(),
+                    new Class<?>[]{Connection.class},
+                    handler
+            );
+        }
+
+        private boolean createsStatement(String methodName) {
+            return "createStatement".equals(methodName)
+                    || "prepareStatement".equals(methodName)
+                    || "prepareCall".equals(methodName);
+        }
+
+        private Statement wrapStatement(Statement statement) {
+            InvocationHandler handler = new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    if (args != null
+                            && args.length > 0
+                            && args[0] instanceof String
+                            && ((String) args[0]).startsWith("CREATE TABLE IF NOT EXISTS lmcore_player_state_session")) {
+                        sessionTableCreates.incrementAndGet();
+                    }
+                    return invokeTarget(statement, method, args);
+                }
+            };
+            Class<?> statementType = statement instanceof PreparedStatement ? PreparedStatement.class : Statement.class;
+            return (Statement) Proxy.newProxyInstance(
+                    getClass().getClassLoader(),
+                    new Class<?>[]{statementType},
                     handler
             );
         }

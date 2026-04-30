@@ -1,8 +1,8 @@
 ---
 title: Current Task
 type: task
-status: runtime-execution-delay-package-verified
-last_verified: 2026-04-29
+status: redis-wildcard-topic-verified
+last_verified: 2026-04-30
 ---
 
 # 背景
@@ -32,6 +32,13 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 runtime eval 纳入真实 test-cell 诊断 smoke；脚本会临时给 bot 玩家写入 `ops.json` 并通过 snapshot 恢复，避免管理员诊断命令因权限不足误判。
 - `README.md`、`src/main/resources/config.yml`、`knowledge/05-current-focus.md` 已同步“表达式无副作用、消耗/奖励/动作显式执行”的边界。
 - `Lmshop` 已作为首个下游 runtime 接入样本：购买成交扣款从直接 `EconomyService.withdraw(...)` 迁移到 `CostService.charge(...)`，并通过 `PurchaseCostCharger` / `LmCorePurchaseCostCharger` 保持业务边界。
+- `Lmshop` 已接入 `ExecutionService` 作为购买成功后的可选玩家反馈：只在发货命令派发并写入 `DELIVERY_DISPATCHED` 后调用，适配器先 `validate(...)` 再 `execute(...)`，默认配置关闭，GUI/PAPI/token 渲染仍只读。
+- `LMMasterLoot` 已接入 `ExecutionService` 作为抽奖成功后的可选玩家反馈：只在真实发奖与中奖记录写入后调用，默认只开玩家 actionbar，稀有全员公告默认关闭。
+- `LmVIP` 已接入 `ExecutionService` 作为 VIP 成功路径玩家反馈：反射调用 LmCore 服务，只在充值入账、等级变化、奖励领取成功、手动权益刷新成功后触发，失败/重复/GUI/PAPI/预览路径不执行。
+- `LmBattlePass` 已接入 `ExecutionService` 作为通行证领奖成功反馈：只在领取记录保存成功后触发 `reward-claim`，先 `validate(...)` 再 `execute(...)`，产物 `plugin.yml` 已生成 `softdepend: LmCore`。
+- `LmQuestTracker` 已接入 `ExecutionService` 作为 Chemdah 任务完成反馈：只在 `QuestEvents.Complete.Post` 后触发，适配器先 `validate(...)` 再 `execute(...)`，配置支持 `source/reason/steps`，LmCore 缺失时降级为 no-op。
+- 2026-04-30 review hardening 已收口：`PlayerDirectoryService` 主线程不再直接做 bridge socket 查询，优先读 bridge cache 或本服 fallback 并异步刷新；`DefaultDatabaseService.reload()` 对配置未变且旧连接池可用的 profile 复用 `ProfileState`；PlayerState coordinator schema ready 状态提升到 service 级按数据库去重；`PlayerStateHandle` / `PlayerStateStore` Javadoc 明确 snapshot 是引用语义；AI HTTP 错误体截断到 500 字符。
+- 2026-04-30 Redis 事件总线补齐 wildcard topic：`RedisEventService.subscribe(...)` 的 topic 现在支持 `*` glob；无 `*` 保持大小写不敏感精确匹配，`player.*` 可收到 `player.login` / `player.server-change` 这类事件。dispatch 不再只查 envelope topic 的精确 bucket，而是遍历订阅桶后按 `RedisTopicRoutingRules.matches(...)` 过滤。
 - 新增 `scripts/Invoke-PlayerStateV2LmWikiBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2LmWikiBcHook.ps1`，把 `LmWiki` 作为首个真实业务多服 smoke 场景。
 - 扩展 `F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/Run-TestCellBcSmoke.ps1`：支持 before/after transfer hook、外部 prepare/restore 复用，以及 helper jar 清理等待/重试。
 - `LMMasterLoot` 仓库新增并跑通 `Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1` / hook：`cell-04 -> cell-03`，source 抽中 `BC_LIMITED_REWARD`，target 可见 `draw_count=1`，二次尝试后 `claimed_count=1`。
@@ -67,6 +74,8 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
 - runtime 第三阶段已开放安全 `ExecutionService` v1，并补齐 `messageAll/msgAll`、`actionAll/actionbarAll`、`titleAll` 这类低风险全员可见反馈；本轮已补计划式 `delay`，仅通过 Bukkit scheduler 延后后续步骤，不阻塞线程。尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider 和跨服传送。
 - `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；真实 Germ 坐标点击和发货命令内部成功判定尚未关闭。
+- `Lmshop` / `LMMasterLoot` / `LmVIP` / `LmBattlePass` / `LmQuestTracker` 的 `ExecutionService` 接入目前是代码级和构建验证通过；尚未跑下游 test-cell 真实执行反馈 smoke。
+- 本轮 review hardening 已完成单元级验证，尚未做真实 Waterfall bridge socket、真实 AI 接口或 test-cell 运行态 smoke；如果要发测试服，再按部署流程另跑 runtime smoke。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
 - 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
 
@@ -77,7 +86,7 @@ PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多
 # 下一步
 
 1. 如果继续 runtime 计划，优先收口 `Lmshop` Sprint 2 的真实 Germ 点击验收：决定人工可视点击一次，或增强 BlackBoxPro Germ 点击能力后重测。支付矩阵已不再是当前阻塞。
-2. 选择一个下游先接 `ExecutionService` 做真实成交/开奖/任务完成反馈；优先候选是 `Lmshop` 购买成功提示或 `LMMasterLoot` 稀有奖励公告。
+2. 下游 `ExecutionService` 首批接入已覆盖 `Lmshop`、`LMMasterLoot`、`LmVIP`、`LmBattlePass` 和 `LmQuestTracker`。下一步优先补这些插件的真实 test-cell/客户端 smoke，再决定是否继续排活动或其他任务插件。
 3. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
 4. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
 5. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
@@ -86,6 +95,11 @@ PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多
 
 # 验证记录
 
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=RedisTopicRoutingRulesTest,DefaultRedisEventServiceTest" test` 通过，3 tests；覆盖 exact topic 不误匹配、`player.*` wildcard 匹配、dispatch 同时投递精确订阅和 wildcard 订阅。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，112 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultPlayerDirectoryServiceTest" test` 通过，3 tests；新增回归覆盖主线程 cache/local fallback、bridge 关闭时走注入 local source、异步 refresh 调度失败后可重试。
+- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultPlayerDirectoryServiceTest,DefaultDatabaseServiceTest,DefaultAiServiceTest,DefaultPlayerStateSyncServiceTest" test` 通过，51 tests。
+- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，110 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，9 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用、`[delay]` validate 不调度、execute 只立即执行前置步骤并把后续放入 scheduler、非法 delay 无副作用失败、scheduler 异常被包装为失败结果而不是向业务插件抛出。
 - `F:/mcplugins/LmCore-v2`: `mvn test` 通过，104 tests。
 - `F:/mcplugins/LmCore-v2`: `mvn package` 通过，104 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。

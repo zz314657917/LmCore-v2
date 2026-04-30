@@ -259,6 +259,7 @@ server:
     connect-timeout-ms: 3000
     read-timeout-ms: 3000
     refresh-interval-seconds: 60
+    player-directory-cache-ttl-ms: 1000
     sync-display-name-with-proxy-id: false
 
 player-state:
