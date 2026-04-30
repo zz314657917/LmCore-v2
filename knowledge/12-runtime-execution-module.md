@@ -2,7 +2,7 @@
 title: Runtime Execution Module
 type: design
 repo: LmCore-v2
-last_verified: 2026-04-29
+last_verified: 2026-04-30
 ---
 
 # Runtime 显式执行模块
@@ -83,11 +83,11 @@ last_verified: 2026-04-29
 
 ## 当前接入状态
 
-- `Lmshop`：已完成代码级接入。购买反馈只在扣款成功、发货命令派发、订单写入 `DELIVERY_DISPATCHED` 后触发；适配器先 `validate(...)` 再 `execute(...)`，默认配置关闭，未覆盖真实 Germ 点击。
-- `LMMasterLoot`：已完成代码级接入。抽奖反馈只在真实发奖和中奖记录写入后触发；默认普通 actionbar 可用，稀有全员公告关闭，未覆盖 test-cell 真实反馈 smoke。
-- `LmVIP`：已完成代码级接入。反射调用 `ExecutionService`，只在充值入账、等级变化、奖励领取成功、手动权益刷新成功后触发；已补配置解析与构建验证，未覆盖运行态反馈 smoke。
-- `LmBattlePass`：已完成代码级接入。领奖记录保存成功后才触发 `reward-claim`，调用顺序为 `validate(...)` 再 `execute(...)`；生成产物已包含 `softdepend: LmCore`，未覆盖运行态领奖反馈 smoke。
-- `LmQuestTracker`：已完成代码级接入。Chemdah `QuestEvents.Complete.Post` 后触发任务完成反馈，适配器先 `validate(...)` 再 `execute(...)`，`LmCore` 缺失时降级 no-op；已补 `source/reason/steps` 配置解析测试，未覆盖真实 Chemdah 完成反馈 smoke。
+- `Lmshop`：已完成代码级接入，并在 `cell-01` 验证命令购买成功后触发 `LMEXEC SHOP` 和 actionbar；PAPI token parse 不生成订单。真实 Germ 页面能打开并截图，但 `click_screen_at` / `move_mouse + click_mouse` 未触发 `clickDos`，Sprint 2 仍是 partial pass。
+- `LMMasterLoot`：已完成代码级接入，并在 `cell-01` 验证 GUI 单抽成功后触发 `LMEXEC LOOT` 和玩家 actionbar；稀有全员公告默认关闭，本轮未临时开启。
+- `LmVIP`：已完成代码级接入，并在 `cell-01` 验证充值入账和 daily 领奖成功触发反馈；重复订单和重复领取不触发二次反馈。
+- `LmBattlePass`：已完成代码级接入，并在 `cell-01` 验证 GUI 首次领奖触发 `LMEXEC BP`；重复领取只返回已领取提示，不触发二次反馈。默认奖励命令中的 `%player%` 未替换属于业务模板问题，不改变 Execution 边界结论。
+- `LmQuestTracker`：已完成代码级接入；`cell-01` 已验证 `/lmquesttracker validate`、打开面板和 `/lmquesttracker debug 1001` 只读路径不触发 `LMEXEC QUEST`。真实 Chemdah 完成反馈缺少可控 completion fixture，当前标记为 `BLOCKED`。
 - 下一批建议：后续业务如活动、抽奖、任务扩展仍只接“确定成功后的玩家可见反馈”；仍不建议把命令奖励或权限组发放塞进 `ExecutionService` v1。
 
 ## 验证入口

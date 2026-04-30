@@ -1,7 +1,7 @@
 ---
 title: Current Task
 type: task
-status: redis-wildcard-topic-verified
+status: execution-downstream-runtime-acceptance
 last_verified: 2026-04-30
 ---
 
@@ -50,6 +50,8 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 支持 `LmSquad` 1.20.1 / Arclight smoke 时，修复 `DefaultCompatService` 对 `Material.matchMaterial(...)` 的空值/旧材质名兼容：Arclight 1.20.1 对旧材质名可能直接抛 NPE，现在会安全回退到 fallback。
 - 新增 `knowledge/11-runtime-extension-contract.md` 和 `knowledge/12-runtime-execution-module.md`：自定义变量继续走 `ExpressionService.registerProvider(...)`；内置 `ExecutionService` 只做安全玩家可见动作；`delay` 只通过 Bukkit scheduler 延后后续步骤；任意 console/op/command/chat/kick/stp 默认不开放。
 - 本轮继续收口 `Lmshop` Sprint 2：`cell-02` 曾阻塞在 BlackBoxPro action relay；随后使用 `cell-05` 重跑，relay 健康、分类 PAPI token parse 无副作用、Vault 实付、`player_currency:gold` 实付、PlayerPoints 余额不足失败和重复 token 拒绝均有运行态证据。测试后已恢复临时 jar/config/SQLite/DB 记录并释放 `cell-05`。
+- 2026-04-30 已在 `cell-01` 继续补齐首批下游 `ExecutionService` 运行态验收：`Lmshop` 命令购买成功反馈、`LmVIP` 充值/领奖反馈、`LmBattlePass` GUI 领奖反馈、`LMMasterLoot` GUI 抽奖反馈均有真实触发证据；`LmQuestTracker` 只覆盖 validate/open/debug 只读路径无副作用，真实 Chemdah 完成反馈因缺少可控完成 fixture 标记为 `BLOCKED`。
+- 本轮没有扩展 `LmCore-v2` 新能力，没有开放任意命令、OP、权限组、经验、自定义 action provider 或跨服传送；验收范围只限已接入插件的玩家可见反馈链路。
 
 # 已确认事实
 
@@ -73,20 +75,21 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `SkinWardrobe` 已覆盖命令驱动的跨服装备状态恢复；Germ GUI 跨服打开后的预览截图和变体按钮 hit-test 仍是后续专项。
 - `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
 - runtime 第三阶段已开放安全 `ExecutionService` v1，并补齐 `messageAll/msgAll`、`actionAll/actionbarAll`、`titleAll` 这类低风险全员可见反馈；本轮已补计划式 `delay`，仅通过 Bukkit scheduler 延后后续步骤，不阻塞线程。尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider 和跨服传送。
-- `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；真实 Germ 坐标点击和发货命令内部成功判定尚未关闭。
-- `Lmshop` / `LMMasterLoot` / `LmVIP` / `LmBattlePass` / `LmQuestTracker` 的 `ExecutionService` 接入目前是代码级和构建验证通过；尚未跑下游 test-cell 真实执行反馈 smoke。
+- `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；2026-04-30 `cell-01` 命令购买成功反馈也已验证；真实 Germ 坐标点击仍未触发 `clickDos`，发货命令内部成功判定也尚未关闭。
+- `LmVIP`、`LmBattlePass`、`LMMasterLoot` 的 `ExecutionService` 成功路径已有 test-cell 运行态证据；重复订单、重复领取或只读打开路径未观察到二次反馈副作用。
+- `LmQuestTracker` 的 validate/open/debug 只读路径未触发 `LMEXEC QUEST`；真实 Chemdah 完成事件反馈尚缺稳定 fixture，因此保持 `BLOCKED`，不能写成完成。
 - 本轮 review hardening 已完成单元级验证，尚未做真实 Waterfall bridge socket、真实 AI 接口或 test-cell 运行态 smoke；如果要发测试服，再按部署流程另跑 runtime smoke。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
 - 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
 
 # 当前结论
 
-PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP；第三阶段已新增安全 `ExecutionService`，默认仍不开放任意命令执行。`delay` 只作为安全编排步骤，原始返回值只代表前置步骤和计划接受，延迟后的失败走日志。`Lmshop` 首个下游接入已完成代码和智能商城 `player_points` 运行态补测，但 Sprint 2 仍是 partial pass，不能标 done。
+PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP；第三阶段已新增安全 `ExecutionService`，默认仍不开放任意命令执行。`delay` 只作为安全编排步骤，原始返回值只代表前置步骤和计划接受，延迟后的失败走日志。首批下游运行态验收已有明确证据：`LmVIP`、`LmBattlePass`、`LMMasterLoot` 可视反馈通过，`Lmshop` 购买反馈通过但 Germ 真实点击仍阻塞，`LmQuestTracker` 真实完成事件因缺 fixture 保持 `BLOCKED`。
 
 # 下一步
 
-1. 如果继续 runtime 计划，优先收口 `Lmshop` Sprint 2 的真实 Germ 点击验收：决定人工可视点击一次，或增强 BlackBoxPro Germ 点击能力后重测。支付矩阵已不再是当前阻塞。
-2. 下游 `ExecutionService` 首批接入已覆盖 `Lmshop`、`LMMasterLoot`、`LmVIP`、`LmBattlePass` 和 `LmQuestTracker`。下一步优先补这些插件的真实 test-cell/客户端 smoke，再决定是否继续排活动或其他任务插件。
+1. 如果继续 runtime 计划，优先收口 `Lmshop` Sprint 2 的真实 Germ 点击验收：当前 Germ 页面能打开并截图，但 `click_screen_at` / `move_mouse + click_mouse` 未触发 `clickDos`。支付矩阵和命令购买反馈已不再是当前阻塞。
+2. 为 `LmQuestTracker` 准备可控 Chemdah 任务完成 fixture，再验证 `QuestEvents.Complete.Post` 后的 `ExecutionService` 反馈；在此之前只能记录只读路径无副作用。
 3. 决定是否把业务 BC smoke 作为 release smoke 的可选慢速阶段；默认不放入快速默认路径。
 4. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测，并观察 GUI 剩余数量刷新。
 5. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
@@ -115,6 +118,12 @@ PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多
 - `F:/mcplugins/Lmshop` relay 探针：在不改文件的情况下执行 `Invoke-TestCell.ps1 -Mode ensure -CellId cell-02 -SkipRelayCheck` 后，`chat_command` / `query_chat_history` 探针仍超时；已 stop + release，端口 `25575/38090/38091` 无监听。
 - `F:/mcplugins/Lmshop` `cell-05` closeout retest：relay `query_player_state` / `chat_command` / `query_chat_history` 均通过；`/papi parse zzzderk %lmshop_category_slot_1_payment_2_buy_token%` 返回 token 且订单仍为 0；Vault 实付生成 `#1 [DELIVERY_DISPATCHED] category / quantum_solar / vault 10` 且 `money` 余额 `100 -> 90`；`player_currency:gold` 实付生成 `#2 [DELIVERY_DISPATCHED] category / quantum_solar / player_currency:gold 5` 且 `gold` 余额 `100 -> 95`；PlayerPoints 为 0 时购买 slot2 返回“余额不足”，订单仍只有两条成功派发记录；重复 gold token 被拒且订单数量不变。
 - `F:/mcplugins/Lmshop` `cell-05` cleanup：已 stop + release，`25605/38120/38121` 无监听；临时 active `LmShopBridge.jar` 已删除，`LmCore/config.yml`、`LmShopBridge` 数据目录、PlayerCurrency/PlayerPoints SQLite、`ops.json` 均恢复；本轮本地 dev DB 生成的 Lmshop 测试订单 `#1/#2` 已删除。
+- `F:/mcplugins/Lmshop` 2026-04-30 `cell-01` ExecutionService runtime：`/papi parse zzzderk %lmshop_category_slot_1_vault_buy_token%` 返回 token 后订单仍为 0；`/lmshop buy 1 vault <token>` 后出现 `LMEXEC SHOP order=3 currency=vault amount=10`、actionbar `购买成功 quantum_solar / 10 vault`，订单 `#3 [DELIVERY_DISPATCHED] category / quantum_solar / vault 10`。Germ 页面可见并截图，但坐标点击未触发 `clickDos`，订单仍为 0，因此 Germ 点击仍是 `BLOCKED`。
+- `F:/mcplugins/LmVIP` 2026-04-30 `cell-01` ExecutionService runtime：`/vipadmin season start exec-115938 Exec115938`、`/vipadmin points add zzzderk recharge 100 codex exec-order-115938 execution-smoke` 后出现充值成功提示和 actionbar；重复同 order 被判定重复且无第二次反馈；`/vip claim daily` 成功后出现领取成功 actionbar，重复领取只返回“已领取”且无第二次奖励反馈。
+- `F:/mcplugins/LmBattlePass` 2026-04-30 `cell-01` ExecutionService runtime：`/lmbp open` 后点击 GUI slot 10 首次领奖出现 `LMEXEC BP line=free level=1` 和成功提示；重复点击返回“你已经领取过这个奖励了”，未再次出现 `LMEXEC BP`。本轮观察到默认奖励命令里 `%player%` 未替换导致服务器提示找不到玩家，这是业务 reward 模板问题，不是 ExecutionService 边界问题。
+- `F:/mcplugins/LmQuestTracker` 2026-04-30 `cell-01` read-only runtime：`/lmquesttracker validate`、`/lmquesttracker`、`/lmquesttracker debug 1001` 未触发 `LMEXEC QUEST`；真实 Chemdah 任务完成事件未覆盖，原因是本轮缺少可控完成 fixture，状态为 `BLOCKED`。
+- `F:/mcplugins/LMMasterLoot` 2026-04-30 `cell-01` ExecutionService runtime：GUI 打开奖池后点击单次抽奖成功，出现中奖、奖励入背包、`LMEXEC LOOT reward=太阳能X lootbox=太阳能藏宝箱` 和 actionbar `Roll complete: 太阳能X`；稀有公告默认关闭未专项开启。
+- 2026-04-30 runtime acceptance cleanup：`cell-01` 已 stop + release，端口 `25570/38080/38081` 无监听；临时 jar、配置、SQLite、`ops.json`、临时 Germ 模板均已恢复或删除；本轮 dev DB 生成的 `lmshop_order id=3`、`lmvip` 测试 season/order/account/claim、`lmml_player_state` 测试行已清理，复查目标测试标记剩余为 0。
 - `F:/mcplugins/Lmshop`: `mvn -Dtest=LmCorePurchaseCostChargerTest,ShopPurchaseServiceTest test` 通过，14 tests。
 - `F:/mcplugins/Lmshop`: `mvn test` 通过，48 tests。
 - `F:/mcplugins/Lmshop`: `mvn package -DskipTests` 通过，并复制 `LmShopBridge.jar` 到本地 Paper 插件目录。

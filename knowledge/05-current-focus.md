@@ -23,7 +23,7 @@ last_verified: 2026-04-30
 - runtime 表达式不能产生副作用；GUI、PAPI、预览文本、条件说明都只能调用 `ExpressionService.render/evaluate` 或 `RuleService.evaluate`。
 - `ActionService.validate` 不产生副作用；`ActionService.execute` 才允许通过 `EconomyService` 和 `ItemService` 执行经济/物品动作，执行阶段会按最终解析出的经济金额再次校验正数和余额，失败时会对已完成的经济扣款做 best-effort 退款。`CostService` / `RewardService` 已作为第二阶段首选 API 接入，当前是 action-backed 薄封装。
 - `ExecutionService` 已作为第三阶段安全执行模块接入：v1 支持 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory` 和计划式 `[delay]`；`delay` 只通过 Bukkit scheduler 延后后续步骤，不阻塞线程，不执行命令。`[console]`、`[command]`、`[op]`、`[chat]`、`[kick]`、`[stp]` 仍会被解析为 unsupported 并在 validate 阶段明确失败。
-- 首批可调用 `ExecutionService` 的下游为 `Lmshop`、`LMMasterLoot`、`LmVIP`、`LmBattlePass` 和 `LmQuestTracker`，当前均已完成代码级接入与构建验证；`Lmshop` 仍缺真实 Germ 点击，其余下游仍缺 test-cell/客户端真实反馈 smoke。
+- 首批可调用 `ExecutionService` 的下游为 `Lmshop`、`LMMasterLoot`、`LmVIP`、`LmBattlePass` 和 `LmQuestTracker`。当前 `LmVIP`、`LmBattlePass`、`LMMasterLoot` 已补 test-cell 运行态反馈证据；`Lmshop` 命令购买反馈已通过但真实 Germ 点击仍 `BLOCKED`；`LmQuestTracker` 只读路径无副作用已验证，真实 Chemdah 完成反馈缺 fixture 仍 `BLOCKED`。
 - `/lmcore reload` 不应在数据库 profile 配置未变化且旧状态可用时重建 Hikari 连接池；`DefaultDatabaseService` 现在按 `ProfileSettings` 等价比较复用旧 `ProfileState`。
 - PlayerState coordinator schema 初始化按数据库去重，不再按每个 `StateHandle` 重复执行；snapshot 仍是引用语义，业务插件应传不可变对象或防御性副本。
 - AI HTTP 错误日志和异常只保留截断后的响应摘要，不能把第三方完整 error body 回显给命令或业务日志。

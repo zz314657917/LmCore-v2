@@ -5,6 +5,16 @@ repo: LmCore-v2
 last_verified: 2026-04-30
 ---
 
+## 2026-04-30 12:14 +08:00 - 首批 ExecutionService 下游运行态验收
+
+- 当前阶段：`ExecutionService` v1 不扩能力，只验收已接入下游的真实玩家可见反馈链路。
+- 本段重点：使用 `cell-01` 补齐 `Lmshop`、`LmVIP`、`LmBattlePass`、`LmQuestTracker`、`LMMasterLoot` 的 PASS / BLOCKED 证据，并确认 GUI/PAPI/预览/重复路径不触发副作用。
+- 已完成：`Lmshop` 命令购买成功触发 `LMEXEC SHOP` 和 actionbar，PAPI token parse 不生成订单；`LmVIP` 充值和 daily 领奖触发反馈，重复订单/重复领取不触发二次反馈；`LmBattlePass` GUI 首次领奖触发 `LMEXEC BP`，重复领取不触发；`LMMasterLoot` GUI 单抽触发 `LMEXEC LOOT` 和 actionbar；`LmQuestTracker` validate/open/debug 只读路径未触发 `LMEXEC QUEST`。
+- 关键决策：本轮不开放命令、OP、权限组、经验、自定义 action provider 或跨服传送；`Lmshop` Sprint 2 仍不能标 done，因为 Germ 坐标点击没有触发 `clickDos`。
+- 验证记录：本轮沿用已通过的构建/单测基线，并在 `cell-01` 做运行态验收；服务端日志未发现 Execution validate/execute 异常。清理后 `cell-01` 已 stop + release，端口 `25570/38080/38081` 无监听，临时 jar/config/SQLite/OP/Germ 模板与测试 DB 标记已恢复或清理。
+- 遗留问题：`Lmshop` Germ 页面能打开并截图，但 `click_screen_at` / `move_mouse + click_mouse` 未触发点击动作；`LmQuestTracker` 缺少可控 Chemdah 完成 fixture，真实完成事件反馈保持 `BLOCKED`；`LmBattlePass` 默认奖励命令里 `%player%` 未替换属于业务模板问题，需另行修。
+- 下一步：优先增强或人工完成 Germ hit-test，再为 `LmQuestTracker` 准备任务完成 fixture；不要把缺证据项写成 PASS。
+
 ## 2026-04-30 09:45 +08:00 - Redis 事件总线 wildcard topic
 
 - 当前阶段：`LmCore-v2` 事件总线保持轻量 pub/sub 边界，不升级为持久化消息队列或业务真相源。
