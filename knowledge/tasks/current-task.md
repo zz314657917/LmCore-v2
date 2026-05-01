@@ -53,6 +53,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 2026-04-30 已在 `cell-01` 继续补齐首批下游 `ExecutionService` 运行态验收：`Lmshop` 命令购买成功反馈、`LmVIP` 充值/领奖反馈、`LmBattlePass` GUI 领奖反馈、`LMMasterLoot` GUI 抽奖反馈均有真实触发证据；`LmQuestTracker` 只覆盖 validate/open/debug 只读路径无副作用，真实 Chemdah 完成反馈因缺少可控完成 fixture 标记为 `BLOCKED`。
 - 本轮没有扩展 `LmCore-v2` 新能力，没有开放任意命令、OP、权限组、经验、自定义 action provider 或跨服传送；验收范围只限已接入插件的玩家可见反馈链路。
 - 2026-05-01 第二批下游分批接入已完成运行态 smoke：`LmSkillView` 在隔离 worktree 完成技能升级成功反馈接入并于 `cell-01` 验证真实 `/upgrade codex_skill3` 成功路径触发 `LMEXEC SKILL skill=codex_skill3 level=2`；重复升级返回“技能已达最高等级”且未再次触发反馈。`LmPlayerTalent/taboolib-poc` 完成 GUI 按钮成功反馈接入并于 `cell-01` 验证真实 `/lmpt open`、slot 13 放入 `DIAMOND_SWORD`、点击 slot 15 成功路径触发 `upgrade-success` 与 `LMEXEC TALENT button=upgrade item=DIAMOND_SWORD`；无输入失败路径未触发新反馈。两者默认配置仍关闭，均只在真实成功路径后 `validate(...) -> execute(...)`。
+- 2026-05-01 第二批分支已收口：`LmSkillView` 的 `codex/lmcore-exec-feedback-lmskillview` 已快进合并到 `main`，隔离 worktree 已移除，功能分支已删除；`LmPlayerTalent` 的 `codex/lmcore-exec-feedback-lmplayertalent` 已快进合并到 `main` 并删除。合并后分别重跑 `LmSkillView mvn test && mvn package -DskipTests` 与 `LmPlayerTalent/taboolib-poc gradlew.bat build --rerun-tasks`，均通过。
 - 2026-05-01 只读评估结论：`LmRandomDungeon` 与 `Lmwiki` 技术上适合后续接入 `ExecutionService`，但当前各自有未提交主线改动并覆盖同一批入口文件，本批延后，不把它们写成已接入。
 
 # 已确认事实
@@ -80,7 +81,7 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；2026-04-30 `cell-01` 命令购买成功反馈也已验证；真实 Germ 坐标点击仍未触发 `clickDos`，发货命令内部成功判定也尚未关闭。
 - `LmVIP`、`LmBattlePass`、`LMMasterLoot` 的 `ExecutionService` 成功路径已有 test-cell 运行态证据；重复订单、重复领取或只读打开路径未观察到二次反馈副作用。
 - `LmQuestTracker` 的 validate/open/debug 只读路径未触发 `LMEXEC QUEST`；真实 Chemdah 完成事件反馈尚缺稳定 fixture，因此保持 `BLOCKED`，不能写成完成。
-- `LmSkillView` 与 `LmPlayerTalent/taboolib-poc` 已在 `cell-01` 开启临时 `execution-feedback.enabled=true` 完成运行态 smoke；成功路径触发玩家可见反馈，重复/失败路径未观察到反馈副作用。`LmSkillView` 本轮使用测试服临时最小配置绕过 cell 内旧配置 YAML 解析问题，结束后已恢复原配置。
+- `LmSkillView` 与 `LmPlayerTalent/taboolib-poc` 已在 `cell-01` 开启临时 `execution-feedback.enabled=true` 完成运行态 smoke，并已合并回各自主线；成功路径触发玩家可见反馈，重复/失败路径未观察到反馈副作用。`LmSkillView` 本轮使用测试服临时最小配置绕过 cell 内旧配置 YAML 解析问题，结束后已恢复原配置。
 - `LmRandomDungeon` 后续接入前需先提交或收口 Sprint 16 模板点编辑器改动；`Lmwiki` 后续接入前需先提交或收口 PlayerState V2 改动。
 - 本轮 review hardening 已完成单元级验证，尚未做真实 Waterfall bridge socket、真实 AI 接口或 test-cell 运行态 smoke；如果要发测试服，再按部署流程另跑 runtime smoke。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。

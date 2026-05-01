@@ -5,6 +5,16 @@ repo: LmCore-v2
 last_verified: 2026-05-01
 ---
 
+## 2026-05-01 14:50 +08:00 - 第二批 ExecutionService 分支合并清理
+
+- 当前阶段：`LmSkillView` 与 `LmPlayerTalent` 第二批 ExecutionService 下游反馈已完成主线合并与分支清理。
+- 本段重点：先收口已通过运行态 smoke 的两个下游，不扩展 `LmCore-v2` 新能力。
+- 已完成：`LmSkillView` 快进合并 `codex/lmcore-exec-feedback-lmskillview` 到 `main`，移除隔离 worktree 并删除分支；`LmPlayerTalent` 快进合并 `codex/lmcore-exec-feedback-lmplayertalent` 到 `main` 并删除分支。
+- 关键决策：保留 `LmSkillView` 主工作树中既有未提交 `README.md` 改动，不 stage、不回滚；`LmPlayerTalent` 整条分支包含此前稳定性/回归入口改动，作为已验证分支整体快进到 `main`。
+- 验证记录：合并前 `LmSkillView mvn test`、`mvn package -DskipTests` 通过，`LmPlayerTalent/taboolib-poc gradlew.bat test --rerun-tasks`、`build --rerun-tasks` 通过；合并后 `LmSkillView mvn test && mvn package -DskipTests` 通过，`LmPlayerTalent/taboolib-poc gradlew.bat build --rerun-tasks` 通过。
+- 遗留问题：`Lmshop` Germ 点击仍未关闭；`LmQuestTracker` 真实 Chemdah 完成事件缺少稳定 fixture；`LmRandomDungeon` 与 `Lmwiki` 仍需先收口各自未提交主线改动。
+- 下一步：优先处理 `Lmshop` Germ hit-test；若先做任务链路，则为 `LmQuestTracker` 准备 Chemdah completion fixture。
+
 ## 2026-05-01 11:45 +08:00 - 第二批 ExecutionService 下游运行态 smoke
 
 - 当前阶段：第二批 `LmSkillView` 与 `LmPlayerTalent` 已从代码级接入推进到 `cell-01` 运行态 PASS；本轮仍不扩展 `LmCore-v2` 新能力。
@@ -13,7 +23,7 @@ last_verified: 2026-05-01
 - 关键决策：`ExecutionService` v1 边界不变，只做玩家可见反馈；`LmRandomDungeon` 与 `Lmwiki` 因各自未提交主线改动仍延后，不混入本批运行态结论。
 - 验证记录：本轮先构建 `LmCore-v2 mvn package -DskipTests`、`LmSkillView mvn package -DskipTests`、`LmPlayerTalent/taboolib-poc gradlew.bat build -x test`，随后在 `cell-01` 部署临时 jar/config 做 smoke。`cell-01` 已 stop + release，端口 `25570/38080/38081` 无监听，临时 jar/config/ops/playerdata 与临时禁用的 `LmRandomDungeon` jar 均已恢复。
 - 遗留问题：`Lmshop` Germ 点击仍未关闭；`LmQuestTracker` 真实 Chemdah 完成事件缺少稳定 fixture；`LmSkillView` cell 内旧配置 YAML 解析问题只在测试中用临时最小配置绕过，未作为业务配置修复提交。
-- 下一步：提交三处知识库更新；后续若继续下游扩展，先处理 `Lmshop` Germ hit-test 或准备 `LmQuestTracker` completion fixture，再评估 `LmRandomDungeon` / `Lmwiki` 的未提交主线改动是否已收口。
+- 下一步：后续若继续下游扩展，先处理 `Lmshop` Germ hit-test 或准备 `LmQuestTracker` completion fixture，再评估 `LmRandomDungeon` / `Lmwiki` 的未提交主线改动是否已收口。
 
 ## 2026-05-01 09:25 +08:00 - 第二批 ExecutionService 下游并行接入
 
