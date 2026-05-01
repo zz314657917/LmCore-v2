@@ -2,8 +2,18 @@
 title: Project Timeline
 type: timeline
 repo: LmCore-v2
-last_verified: 2026-04-30
+last_verified: 2026-05-01
 ---
+
+## 2026-05-01 11:45 +08:00 - 第二批 ExecutionService 下游运行态 smoke
+
+- 当前阶段：第二批 `LmSkillView` 与 `LmPlayerTalent` 已从代码级接入推进到 `cell-01` 运行态 PASS；本轮仍不扩展 `LmCore-v2` 新能力。
+- 本段重点：验证真实成功路径后的 `ExecutionService.validate(...) -> execute(...)`，并确认重复/失败路径不触发玩家反馈副作用。
+- 已完成：`LmSkillView` 在隔离 worktree 的技能升级成功路径触发 `LMEXEC SKILL skill=codex_skill3 level=2`；重复升级返回“技能已达最高等级”且未再次触发反馈。`LmPlayerTalent/taboolib-poc` 在 GUI slot 13 放入 `DIAMOND_SWORD` 并点击 slot 15 后触发 `upgrade-success` 与 `LMEXEC TALENT button=upgrade item=DIAMOND_SWORD`；无输入失败路径无新反馈。
+- 关键决策：`ExecutionService` v1 边界不变，只做玩家可见反馈；`LmRandomDungeon` 与 `Lmwiki` 因各自未提交主线改动仍延后，不混入本批运行态结论。
+- 验证记录：本轮先构建 `LmCore-v2 mvn package -DskipTests`、`LmSkillView mvn package -DskipTests`、`LmPlayerTalent/taboolib-poc gradlew.bat build -x test`，随后在 `cell-01` 部署临时 jar/config 做 smoke。`cell-01` 已 stop + release，端口 `25570/38080/38081` 无监听，临时 jar/config/ops/playerdata 与临时禁用的 `LmRandomDungeon` jar 均已恢复。
+- 遗留问题：`Lmshop` Germ 点击仍未关闭；`LmQuestTracker` 真实 Chemdah 完成事件缺少稳定 fixture；`LmSkillView` cell 内旧配置 YAML 解析问题只在测试中用临时最小配置绕过，未作为业务配置修复提交。
+- 下一步：提交三处知识库更新；后续若继续下游扩展，先处理 `Lmshop` Germ hit-test 或准备 `LmQuestTracker` completion fixture，再评估 `LmRandomDungeon` / `Lmwiki` 的未提交主线改动是否已收口。
 
 ## 2026-05-01 09:25 +08:00 - 第二批 ExecutionService 下游并行接入
 
