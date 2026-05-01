@@ -88,6 +88,10 @@ last_verified: 2026-04-30
 - `LmVIP`：已完成代码级接入，并在 `cell-01` 验证充值入账和 daily 领奖成功触发反馈；重复订单和重复领取不触发二次反馈。
 - `LmBattlePass`：已完成代码级接入，并在 `cell-01` 验证 GUI 首次领奖触发 `LMEXEC BP`；重复领取只返回已领取提示，不触发二次反馈。默认奖励命令中的 `%player%` 未替换属于业务模板问题，不改变 Execution 边界结论。
 - `LmQuestTracker`：已完成代码级接入；`cell-01` 已验证 `/lmquesttracker validate`、打开面板和 `/lmquesttracker debug 1001` 只读路径不触发 `LMEXEC QUEST`。真实 Chemdah 完成反馈缺少可控 completion fixture，当前标记为 `BLOCKED`。
+- `LmSkillView`：已在第二批接入中完成代码级接入，反馈只绑定 `SkillUpgradeManager.upgradeSkill(...)` 的真实 `SUCCESS` 分支；默认 `execution-feedback.enabled=false`，未跑 test-cell。
+- `LmPlayerTalent`：已在 `taboolib-poc` 活动主线完成代码级接入，反馈只绑定 GUI 按钮执行成功路径；按钮不可用、支付失败和渲染路径不触发，默认 `execution-feedback.enabled=false`，未跑 test-cell。
+- `LmRandomDungeon`：只读评估认为通关、Boss 目标完成、挑战奖励领取适合后续接入；当前 Sprint 16 未提交改动覆盖同一批入口文件，本批延后。
+- `Lmwiki`：只读评估认为首次图鉴解锁、成就解锁、集合完成适合后续接入；当前 PlayerState V2 未提交改动覆盖同一批入口文件，本批延后。
 - 下一批建议：后续业务如活动、抽奖、任务扩展仍只接“确定成功后的玩家可见反馈”；仍不建议把命令奖励或权限组发放塞进 `ExecutionService` v1。
 
 ## 验证入口

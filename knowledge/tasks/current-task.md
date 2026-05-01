@@ -52,6 +52,8 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - 本轮继续收口 `Lmshop` Sprint 2：`cell-02` 曾阻塞在 BlackBoxPro action relay；随后使用 `cell-05` 重跑，relay 健康、分类 PAPI token parse 无副作用、Vault 实付、`player_currency:gold` 实付、PlayerPoints 余额不足失败和重复 token 拒绝均有运行态证据。测试后已恢复临时 jar/config/SQLite/DB 记录并释放 `cell-05`。
 - 2026-04-30 已在 `cell-01` 继续补齐首批下游 `ExecutionService` 运行态验收：`Lmshop` 命令购买成功反馈、`LmVIP` 充值/领奖反馈、`LmBattlePass` GUI 领奖反馈、`LMMasterLoot` GUI 抽奖反馈均有真实触发证据；`LmQuestTracker` 只覆盖 validate/open/debug 只读路径无副作用，真实 Chemdah 完成反馈因缺少可控完成 fixture 标记为 `BLOCKED`。
 - 本轮没有扩展 `LmCore-v2` 新能力，没有开放任意命令、OP、权限组、经验、自定义 action provider 或跨服传送；验收范围只限已接入插件的玩家可见反馈链路。
+- 2026-05-01 第二批下游分批接入已启动：`LmSkillView` 在隔离 worktree 完成技能升级成功反馈代码级接入，`LmPlayerTalent/taboolib-poc` 完成 GUI 按钮成功反馈代码级接入；两者默认配置均关闭，均只在真实成功路径后 `validate(...) -> execute(...)`，尚未做 test-cell 运行态 smoke。
+- 2026-05-01 只读评估结论：`LmRandomDungeon` 与 `Lmwiki` 技术上适合后续接入 `ExecutionService`，但当前各自有未提交主线改动并覆盖同一批入口文件，本批延后，不把它们写成已接入。
 
 # 已确认事实
 
@@ -78,6 +80,8 @@ PlayerState V2 已从单服业务试点推进到真实多服业务专项，并�
 - `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；2026-04-30 `cell-01` 命令购买成功反馈也已验证；真实 Germ 坐标点击仍未触发 `clickDos`，发货命令内部成功判定也尚未关闭。
 - `LmVIP`、`LmBattlePass`、`LMMasterLoot` 的 `ExecutionService` 成功路径已有 test-cell 运行态证据；重复订单、重复领取或只读打开路径未观察到二次反馈副作用。
 - `LmQuestTracker` 的 validate/open/debug 只读路径未触发 `LMEXEC QUEST`；真实 Chemdah 完成事件反馈尚缺稳定 fixture，因此保持 `BLOCKED`，不能写成完成。
+- `LmSkillView` 与 `LmPlayerTalent/taboolib-poc` 当前只完成代码级接入、单元测试和构建验证；尚未在 test-cell 中开启 `execution-feedback.enabled=true` 触发真实技能升级 / GUI 按钮成功路径。
+- `LmRandomDungeon` 后续接入前需先提交或收口 Sprint 16 模板点编辑器改动；`Lmwiki` 后续接入前需先提交或收口 PlayerState V2 改动。
 - 本轮 review hardening 已完成单元级验证，尚未做真实 Waterfall bridge socket、真实 AI 接口或 test-cell 运行态 smoke；如果要发测试服，再按部署流程另跑 runtime smoke。
 - 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
 - 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。

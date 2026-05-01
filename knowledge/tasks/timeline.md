@@ -5,6 +5,16 @@ repo: LmCore-v2
 last_verified: 2026-04-30
 ---
 
+## 2026-05-01 09:25 +08:00 - 第二批 ExecutionService 下游并行接入
+
+- 当前阶段：`ExecutionService` v1 继续只做玩家可见反馈；本轮按多智能体分批推进新的下游候选，不扩 LmCore 能力。
+- 本段重点：并行评估 `LmSkillView`、`LmPlayerTalent`、`LmRandomDungeon`、`Lmwiki`，只允许真实成功路径调用 `validate(...) -> execute(...)`。
+- 已完成：`LmSkillView` 在隔离 worktree `C:/Users/Administrator/.codex/worktrees/lmskillview-exec-feedback` 完成技能升级成功反馈代码级接入；`LmPlayerTalent/taboolib-poc` 在分支 `codex/lmcore-exec-feedback-lmplayertalent` 完成 GUI 按钮成功反馈代码级接入。
+- 关键决策：`LmRandomDungeon` 与 `Lmwiki` 技术上适合后续接入，但当前各自有未提交主线改动，且会触碰相同入口文件，本批只保留方案并延后，避免混合两个工作流。
+- 验证记录：`LmSkillView` 执行 `mvn test`、`mvn package -DskipTests`、`git diff --check`；`LmPlayerTalent/taboolib-poc` 执行 `gradlew.bat test --rerun-tasks`、`gradlew.bat build --rerun-tasks`、`git diff --check`。均为代码级验证，未跑 test-cell。
+- 遗留问题：两个新接入插件尚未在安装 LmCore-v2 的 test-cell 中开启 `execution-feedback.enabled=true` 做玩家可见反馈 smoke；`LmRandomDungeon` 需先收口 Sprint 16，`Lmwiki` 需先收口 PlayerState V2 改动。
+- 下一步：主线程复核两个实现 diff，按仓库提交；随后排 test-cell 逐个验证成功路径反馈与失败/预览路径无副作用。
+
 ## 2026-04-30 12:14 +08:00 - 首批 ExecutionService 下游运行态验收
 
 - 当前阶段：`ExecutionService` v1 不扩能力，只验收已接入下游的真实玩家可见反馈链路。
