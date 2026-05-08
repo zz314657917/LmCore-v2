@@ -35,6 +35,7 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -49,6 +50,70 @@ import static org.junit.Assert.assertTrue;
 
 public final class LmCoreCommandTest {
     private static final UUID PLAYER_ID = UUID.fromString("00000000-0000-0000-0000-000000000123");
+
+    @Test
+    public void commandEntryPointIsRouterBackedByContext() {
+        boolean hasContext = false;
+        for (Field field : LmCoreCommand.class.getDeclaredFields()) {
+            String fieldType = field.getType().getName();
+            if ("cc.mcstory.lmcore.command.LmCoreCommandContext".equals(fieldType)) {
+                hasContext = true;
+            }
+            assertTrue("LmCoreCommand should not keep direct dependency field: " + field.getName(),
+                    !fieldType.startsWith("cc.mcstory.lmcore.api.")
+                            && !fieldType.startsWith("cc.mcstory.lmcore.internal.")
+                            && !"org.bukkit.plugin.java.JavaPlugin".equals(fieldType));
+        }
+        assertTrue("LmCoreCommand should route through LmCoreCommandContext", hasContext);
+    }
+
+    @Test
+    public void permissionDeniedMessageIsUnchanged() {
+        CapturingMessages messages = new CapturingMessages();
+        LmCoreCommand command = command(messages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ));
+
+        command.onCommand(sender(false), null, "lmcore", new String[]{"status"});
+
+        assertEquals(Collections.singletonList("&c你没有权限执行这个命令。"), messages.lines);
+    }
+
+    @Test
+    public void unknownCommandPrintsSameOutputAsHelp() {
+        CapturingMessages helpMessages = new CapturingMessages();
+        LmCoreCommand helpCommand = command(helpMessages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ));
+        CapturingMessages unknownMessages = new CapturingMessages();
+        LmCoreCommand unknownCommand = command(unknownMessages, new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ));
+
+        helpCommand.onCommand(sender(true), null, "lmcore", new String[]{"help"});
+        unknownCommand.onCommand(sender(true), null, "lmcore", new String[]{"missing"});
+
+        assertEquals(helpMessages.lines, unknownMessages.lines);
+    }
+
+    @Test
+    public void topLevelTabCompleteOrderIsUnchanged() {
+        LmCoreCommand command = command(new CapturingMessages(), new TestPlayerStates(
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                0
+        ));
+
+        List<String> completions = command.onTabComplete(sender(true), null, "lmcore", new String[]{""});
+
+        assertEquals(Arrays.asList("status", "deps", "reload", "cleanlogs", "playerstate", "item", "runtime", "testdb", "testai", "help"), completions);
+    }
 
     @Test
     public void playerStateStatusCommandPrintsDiagnostics() {
@@ -307,7 +372,7 @@ public final class LmCoreCommandTest {
                                   PlayerStateTransferBarrierStatus barrierStatus,
                                   ItemService items,
                                   ExpressionService expressions) {
-        return new LmCoreCommand(
+        LmCoreCommandContext context = new LmCoreCommandContext(
                 null,
                 stub(CoreLifecycle.class),
                 stub(ServerIdentityService.class),
@@ -331,6 +396,7 @@ public final class LmCoreCommandTest {
                 stub(DiagnosticsService.class),
                 null
         );
+        return new LmCoreCommand(context);
     }
 
     private static CommandSender sender(final boolean allowed) {

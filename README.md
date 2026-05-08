@@ -33,7 +33,7 @@ database:
     port: 3306
     database: "minecraft"
     username: "root"
-    password: "password"
+    password: "<db-password>"
 ```
 
 这种模式下，业务插件直接通过 `core.database("插件名")` 取连接，但如果没有专属 profile，会自动回退到默认库。
@@ -48,7 +48,7 @@ database:
     port: 3306
     database: "minecraft"
     username: "root"
-    password: "password"
+    password: "<db-password>"
   plugins:
     LmAiSupport:
       database: "lmaisupport"
@@ -73,7 +73,7 @@ database:
   port: 3306
   database: "minecraft"
   username: "root"
-  password: "password"
+  password: "<db-password>"
 ```
 
 LmCore 仍会把它当作默认库加载，并在重载/状态输出里提示迁移到 `database.default.*`。
@@ -255,7 +255,7 @@ server:
     enabled: true
     host: "127.0.0.1"
     port: 19132
-    shared-secret: "replace-me"
+    shared-secret: "<shared-secret>"
     connect-timeout-ms: 3000
     read-timeout-ms: 3000
     refresh-interval-seconds: 60
@@ -276,7 +276,7 @@ Waterfall `plugins/LmCoreWaterfallBridge/config.yml` 示例：
 listener:
   host: "127.0.0.1"
   port: 19132
-  shared-secret: "replace-me"
+  shared-secret: "<shared-secret>"
   socket-timeout-ms: 3000
 
 matcher:

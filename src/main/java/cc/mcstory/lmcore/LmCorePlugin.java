@@ -28,6 +28,7 @@ import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.command.LmCoreCommand;
+import cc.mcstory.lmcore.command.LmCoreCommandContext;
 import cc.mcstory.lmcore.internal.LmCoreServiceImpl;
 import cc.mcstory.lmcore.internal.config.ConfigDefaultsSupport;
 import cc.mcstory.lmcore.internal.placeholder.LmCorePlaceholderExpansion;
@@ -95,7 +96,7 @@ public final class LmCorePlugin extends JavaPlugin {
 
         PluginCommand command = getCommand("lmcore");
         if (command != null) {
-            LmCoreCommand executor = new LmCoreCommand(
+            LmCoreCommandContext commandContext = new LmCoreCommandContext(
                     this,
                     service,
                     service.serverIdentity(),
@@ -119,6 +120,7 @@ public final class LmCorePlugin extends JavaPlugin {
                     service.diagnostics(),
                     service.logCleanup()
             );
+            LmCoreCommand executor = new LmCoreCommand(commandContext);
             command.setExecutor(executor);
             command.setTabCompleter(executor);
         }

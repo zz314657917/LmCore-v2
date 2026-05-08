@@ -2,8 +2,18 @@
 title: Project Timeline
 type: timeline
 repo: LmCore-v2
-last_verified: 2026-05-01
+last_verified: 2026-05-06
 ---
+
+## 2026-05-06 12:50 +08:00 - P1/P2 多 agent 内部重构 PASS
+
+- 当前阶段：`LmCore-v2` P/G/E 重构计划已完成，范围限定为内部结构拆分，不改变 public API、配置、plugin 描述、Waterfall bridge 或本地部署行为。
+- 本段重点：按 `PlayerState -> Command -> Database` 顺序验收，主线程负责 contract、diff review 和最终 PASS/FAIL 裁决；worker 只处理各自 ownership。
+- 已完成：PlayerState 拆出 `PlayerStateCoordinatorSchema`、`PlayerStateOperationQueue`、`PlayerStateSessionRepository`；Command 拆出 `LmCoreCommandContext`、`LmCoreSubCommand` 和子命令类，`LmCoreCommand` 保持单入口 router；Database 拆出 profile settings/state/loader/factory，`DefaultDatabaseService` 继续作为 synchronized registry facade。
+- 关键决策：本轮不抽 `DefaultPlayerStateHandle`，避免扩大 dirty、transfer fail-closed 和 schema 去重语义风险；Economy provider 策略化与 Execution step handler 策略化继续作为后续专项。
+- 验证记录：`cmd.exe /d /s /c "mvn test"` 通过 121 tests；`cmd.exe /d /s /c "mvn -f waterfall-bridge/pom.xml test"` 通过 10 tests；`git diff --check` 通过，仅有 Git CRLF 提示。
+- 未覆盖：本轮按计划未运行 `mvn package`，没有复制 jar 到本地测试服，也未做 test-cell 运行态 smoke。
+- 下一步：如继续优化，建议另开 Economy provider 策略化专项，再另开 Execution step handler 策略化专项；不要混入本轮已通过的 P1/P2 重构 diff。
 
 ## 2026-05-01 14:50 +08:00 - 第二批 ExecutionService 分支合并清理
 

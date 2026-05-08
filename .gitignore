@@ -1,3 +1,25 @@
 /CLAUDE.md
-/target
+
+# Build output
+/target/
 **/target/
+*.class
+*.jar
+
+# Local secrets and machine-specific overrides
+.env
+.env.local
+*.local.yml
+*.local.yaml
+*.local.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs, temp files, and local backups
+*.log
+*.tmp
+*.bak
+/logs/
+/tmp/
+.codex-backup*/

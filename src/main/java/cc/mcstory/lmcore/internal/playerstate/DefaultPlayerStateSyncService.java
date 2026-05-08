@@ -24,20 +24,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
-import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,25 +56,6 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private static final int DEFAULT_SQL_QUERY_TIMEOUT_SECONDS = 5;
     private static final int DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS = 30;
     private static final boolean DEFAULT_SCHEMA_AUTO_MIGRATE = true;
-    private static final String SESSION_TABLE = "lmcore_player_state_session";
-    private static final String REVISION_TABLE = "lmcore_player_state_revision";
-    private static final String TRANSFER_TABLE = "lmcore_player_state_transfer";
-    private static final String[] SESSION_COLUMNS = new String[]{
-            "plugin_key", "state_key", "player_uuid", "session_id", "owner_server_id",
-            "load_state", "acquired_at", "touched_at", "lease_epoch", "transfer_id"
-    };
-    private static final String[] REVISION_COLUMNS = new String[]{
-            "plugin_key", "state_key", "player_uuid", "revision", "updated_at",
-            "updated_by_server", "updated_by_session"
-    };
-    private static final String[] TRANSFER_COLUMNS = new String[]{
-            "plugin_key", "state_key", "transfer_id", "player_uuid", "source_server_id",
-            "target_server_id", "state", "fencing_token", "requested_at", "deadline_at",
-            "prepared_at", "committed_at", "error_code"
-    };
-    private static final String[] SESSION_PRIMARY_KEY = new String[]{"plugin_key", "state_key", "player_uuid"};
-    private static final String[] REVISION_PRIMARY_KEY = new String[]{"plugin_key", "state_key", "player_uuid"};
-    private static final String[] TRANSFER_PRIMARY_KEY = new String[]{"plugin_key", "state_key", "transfer_id"};
 
     private final Plugin corePlugin;
     private final Logger logger;
@@ -366,7 +340,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         lines.add("database=" + database.jdbcUrl() + ", driver=" + database.driverClassName()
                 + ", auto-migrate=" + schemaAutoMigrate);
         try (Connection connection = database.getConnection()) {
-            SchemaReport report = inspectCoordinatorSchema(connection);
+            PlayerStateCoordinatorSchema.Report report = PlayerStateCoordinatorSchema.inspect(connection);
             lines.addAll(report.lines);
             lines.add(report.valid() ? "result=OK" : "result=INVALID " + report.problemSummary());
         } catch (Exception exception) {
@@ -619,145 +593,6 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         return builder.toString();
     }
 
-    private static SchemaReport inspectCoordinatorSchema(Connection connection) throws SQLException {
-        SchemaReport report = new SchemaReport();
-        inspectTable(connection, report, SESSION_TABLE, SESSION_COLUMNS, SESSION_PRIMARY_KEY);
-        inspectTable(connection, report, REVISION_TABLE, REVISION_COLUMNS, REVISION_PRIMARY_KEY);
-        inspectTable(connection, report, TRANSFER_TABLE, TRANSFER_COLUMNS, TRANSFER_PRIMARY_KEY);
-        return report;
-    }
-
-    private static void inspectTable(Connection connection,
-                                     SchemaReport report,
-                                     String tableName,
-                                     String[] requiredColumns,
-                                     String[] requiredPrimaryKey) throws SQLException {
-        Set<String> columns = tableColumns(connection, tableName);
-        if (columns.isEmpty()) {
-            report.addLine(tableName + ": missing");
-            report.addProblem(tableName + " missing");
-            return;
-        }
-
-        List<String> missingColumns = new ArrayList<String>();
-        for (String requiredColumn : requiredColumns) {
-            if (!columns.contains(requiredColumn.toUpperCase(Locale.ENGLISH))) {
-                missingColumns.add(requiredColumn);
-            }
-        }
-
-        List<String> primaryKey = primaryKeyColumns(connection, tableName);
-        boolean primaryKeyOk = primaryKeyMatches(primaryKey, requiredPrimaryKey);
-        StringBuilder line = new StringBuilder();
-        line.append(tableName)
-                .append(": columns=")
-                .append(missingColumns.isEmpty() ? "ok" : "missing " + joinValues(missingColumns))
-                .append(", primary-key=")
-                .append(primaryKey.isEmpty() ? "missing" : joinValues(primaryKey));
-        report.addLine(line.toString());
-
-        if (!missingColumns.isEmpty()) {
-            report.addProblem(tableName + " missing columns " + joinValues(missingColumns));
-        }
-        if (!primaryKeyOk) {
-            report.addProblem(tableName + " primary-key expected " + joinValues(requiredPrimaryKey)
-                    + " but was " + (primaryKey.isEmpty() ? "missing" : joinValues(primaryKey)));
-        }
-    }
-
-    private static Set<String> tableColumns(Connection connection, String tableName) throws SQLException {
-        Set<String> columns = new HashSet<String>();
-        for (String catalog : catalogCandidates(connection)) {
-            for (String candidate : tableNameCandidates(tableName)) {
-                columns.clear();
-                try (ResultSet resultSet = connection.getMetaData().getColumns(catalog, null, candidate, null)) {
-                    while (resultSet.next()) {
-                        String column = resultSet.getString("COLUMN_NAME");
-                        if (column != null) {
-                            columns.add(column.toUpperCase(Locale.ENGLISH));
-                        }
-                    }
-                }
-                if (!columns.isEmpty()) {
-                    return new HashSet<String>(columns);
-                }
-            }
-        }
-        return new HashSet<String>();
-    }
-
-    private static List<String> primaryKeyColumns(Connection connection, String tableName) throws SQLException {
-        for (String catalog : catalogCandidates(connection)) {
-            for (String candidate : tableNameCandidates(tableName)) {
-                TreeMap<Short, String> ordered = new TreeMap<Short, String>();
-                try (ResultSet resultSet = connection.getMetaData().getPrimaryKeys(catalog, null, candidate)) {
-                    while (resultSet.next()) {
-                        String column = resultSet.getString("COLUMN_NAME");
-                        if (column != null) {
-                            ordered.put(resultSet.getShort("KEY_SEQ"), column.toUpperCase(Locale.ENGLISH));
-                        }
-                    }
-                }
-                if (!ordered.isEmpty()) {
-                    return new ArrayList<String>(ordered.values());
-                }
-            }
-        }
-        return new ArrayList<String>();
-    }
-
-    private static List<String> catalogCandidates(Connection connection) throws SQLException {
-        List<String> catalogs = new ArrayList<String>();
-        String catalog = connection.getCatalog();
-        if (catalog != null && !catalog.trim().isEmpty()) {
-            catalogs.add(catalog);
-        }
-        catalogs.add(null);
-        return catalogs;
-    }
-
-    private static List<String> tableNameCandidates(String tableName) {
-        List<String> names = new ArrayList<String>();
-        names.add(tableName);
-        names.add(tableName.toUpperCase(Locale.ENGLISH));
-        names.add(tableName.toLowerCase(Locale.ENGLISH));
-        return names;
-    }
-
-    private static boolean primaryKeyMatches(List<String> actual, String[] expected) {
-        if (actual.size() != expected.length) {
-            return false;
-        }
-        for (int i = 0; i < expected.length; i++) {
-            if (!actual.get(i).equals(expected[i].toUpperCase(Locale.ENGLISH))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String joinValues(List<String> values) {
-        StringBuilder builder = new StringBuilder();
-        for (String value : values) {
-            if (builder.length() > 0) {
-                builder.append(',');
-            }
-            builder.append(value);
-        }
-        return builder.toString();
-    }
-
-    private static String joinValues(String[] values) {
-        StringBuilder builder = new StringBuilder();
-        for (String value : values) {
-            if (builder.length() > 0) {
-                builder.append(',');
-            }
-            builder.append(value);
-        }
-        return builder.toString();
-    }
-
     private String requireValue(String value, String label) {
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalArgumentException(label + " is blank");
@@ -846,13 +681,15 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         private final String pluginKey;
         private final PlayerStateStore<T> store;
         private final PlayerStateSyncOptions options;
+        private final PlayerStateSessionRepository sessions;
         private final ConcurrentMap<UUID, Entry<T>> entries = new ConcurrentHashMap<UUID, Entry<T>>();
-        private final ConcurrentMap<UUID, CompletableFuture<?>> playerOperations = new ConcurrentHashMap<UUID, CompletableFuture<?>>();
+        private final PlayerStateOperationQueue playerOperations = new PlayerStateOperationQueue(executor);
 
         private StateHandleImpl(String pluginKey, PlayerStateStore<T> store, PlayerStateSyncOptions options) {
             this.pluginKey = pluginKey;
             this.store = store;
             this.options = options;
+            this.sessions = new PlayerStateSessionRepository(pluginKey, store.stateKey());
         }
 
         @Override
@@ -941,7 +778,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
         @Override
         public boolean flush(UUID playerId, long timeoutMillis) {
-            CompletableFuture<?> future = playerOperations.get(playerId);
+            CompletableFuture<?> future = playerOperations.current(playerId);
             if (future == null) {
                 return true;
             }
@@ -952,7 +789,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         public boolean flushAll(long timeoutMillis) {
             long actualTimeout = timeout(timeoutMillis);
             boolean success = true;
-            for (CompletableFuture<?> future : new ArrayList<CompletableFuture<?>>(playerOperations.values())) {
+            for (CompletableFuture<?> future : playerOperations.snapshot()) {
                 if (!await(future, actualTimeout, "flushAll")) {
                     success = false;
                 }
@@ -1028,19 +865,9 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             }
             try {
                 ensureCoordinatorTables(database);
-                try (Connection connection = openConnection(database);
-                     PreparedStatement statement = connection.prepareStatement(
-                             "UPDATE lmcore_player_state_session SET load_state = ?, transfer_id = NULL, touched_at = ? " +
-                                     "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND lease_epoch = ? AND transfer_id = ?")) {
-                    statement.setString(1, "READY");
-                    statement.setLong(2, System.currentTimeMillis());
-                    statement.setString(3, pluginKey);
-                    statement.setString(4, stateKey());
-                    statement.setString(5, playerId.toString());
-                    statement.setString(6, entry.sessionId);
-                    statement.setLong(7, entry.leaseEpoch);
-                    statement.setString(8, transferId);
-                    statement.executeUpdate();
+                try (Connection connection = openConnection(database)) {
+                    sessions.cancelPreparedTransfer(connection, playerId, entry.sessionId, entry.leaseEpoch,
+                            transferId, System.currentTimeMillis());
                 }
             } catch (Exception exception) {
                 logger.warning("LmCore PlayerStateSync failed to cancel prepared transfer for "
@@ -1134,7 +961,14 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                 try (Connection connection = openConnection(database)) {
                     connection.setAutoCommit(false);
                     try {
-                        SessionAcquireResult acquired = tryAcquireSession(connection, playerId, newSessionId, now);
+                        SessionAcquireResult acquired = sessions.tryAcquireSession(
+                                connection,
+                                playerId,
+                                newSessionId,
+                                serverIdentity.serverId(),
+                                now,
+                                options.sessionLeaseMillis()
+                        );
                         if (!acquired.acquired) {
                             connection.rollback();
                             if (now - startedAt >= options.handoffWaitMillis()) {
@@ -1147,9 +981,9 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                             sleepQuietly(HANDOFF_POLL_INTERVAL_MILLIS);
                             continue;
                         }
-                        long revision = currentRevision(connection, playerId);
+                        long revision = sessions.currentRevision(connection, playerId);
                         T snapshot = store.load(connection, playerId);
-                        if (!touchSession(connection, playerId, newSessionId, acquired.leaseEpoch, "READY", now)) {
+                        if (!sessions.touchSession(connection, playerId, newSessionId, acquired.leaseEpoch, "READY", now)) {
                             connection.rollback();
                             synchronized (entry) {
                                 entry.loadState = PlayerStateLoadState.STALE;
@@ -1185,7 +1019,14 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             try (Connection connection = openConnection(database)) {
                 connection.setAutoCommit(false);
                 try {
-                    PreparedTransferAcquireResult acquired = tryConsumePreparedTransfer(connection, playerId, prepared, newSessionId, now);
+                    PreparedTransferAcquireResult acquired = sessions.tryConsumePreparedTransfer(
+                            connection,
+                            playerId,
+                            prepared,
+                            newSessionId,
+                            serverIdentity.serverId(),
+                            now
+                    );
                     if (!acquired.acquired) {
                         connection.rollback();
                         if (PlayerStateTransferIntentStore.ERROR_DEADLINE_EXPIRED.equals(acquired.errorCode)) {
@@ -1198,9 +1039,9 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                         return entry.loadState;
                     }
 
-                    long revision = currentRevision(connection, playerId);
+                    long revision = sessions.currentRevision(connection, playerId);
                     T snapshot = store.load(connection, playerId);
-                    if (!touchSession(connection, playerId, newSessionId, acquired.leaseEpoch, "READY", now)) {
+                    if (!sessions.touchSession(connection, playerId, newSessionId, acquired.leaseEpoch, "READY", now)) {
                         connection.rollback();
                         synchronized (entry) {
                             entry.loadState = PlayerStateLoadState.STALE;
@@ -1325,7 +1166,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                         markTransferIntentFailed(transferId, "DEADLINE_EXPIRED");
                         return false;
                     }
-                    SessionRow currentSession = currentSessionRow(connection, playerId);
+                    SessionRow currentSession = sessions.currentSessionRow(connection, playerId);
                     if (currentSession == null
                             || !sessionId.equals(currentSession.sessionId)
                             || currentSession.leaseEpoch != leaseEpoch) {
@@ -1338,7 +1179,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                     }
 
                     if (dirty) {
-                        long dbRevision = currentRevision(connection, playerId);
+                        long dbRevision = sessions.currentRevision(connection, playerId);
                         if (dbRevision != expectedRevision) {
                             connection.rollback();
                             markTransferIntentFailed(transferId, "STALE_REVISION");
@@ -1348,7 +1189,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                             return false;
                         }
                         nextRevision = expectedRevision + 1L;
-                        upsertRevision(connection, playerId, nextRevision, sessionId, now);
+                        sessions.upsertRevision(connection, playerId, nextRevision, sessionId, serverIdentity.serverId(), now);
                         store.replace(connection, playerId, snapshot);
                     }
 
@@ -1357,7 +1198,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                         markTransferIntentFailed(transferId, "DEADLINE_EXPIRED");
                         return false;
                     }
-                    if (!markSessionTransferReady(connection, playerId, sessionId, leaseEpoch, transferId, now)) {
+                    if (!sessions.markSessionTransferReady(connection, playerId, sessionId, leaseEpoch, transferId, now)) {
                         connection.rollback();
                         markTransferIntentFailed(transferId, "STALE_SESSION");
                         synchronized (entry) {
@@ -1422,7 +1263,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             try (Connection connection = openConnection(database)) {
                 connection.setAutoCommit(false);
                 try {
-                    SessionRow currentSession = currentSessionRow(connection, playerId);
+                    SessionRow currentSession = sessions.currentSessionRow(connection, playerId);
                     if (currentSession == null
                             || !sessionId.equals(currentSession.sessionId)
                             || currentSession.leaseEpoch != leaseEpoch) {
@@ -1433,7 +1274,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                         return PlayerStateSaveResult.STALE_SESSION;
                     }
 
-                    long dbRevision = currentRevision(connection, playerId);
+                    long dbRevision = sessions.currentRevision(connection, playerId);
                     if (dbRevision != expectedRevision) {
                         connection.rollback();
                         synchronized (entry) {
@@ -1443,9 +1284,9 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                     }
 
                     long nextRevision = expectedRevision + 1L;
-                    upsertRevision(connection, playerId, nextRevision, sessionId, now);
+                    sessions.upsertRevision(connection, playerId, nextRevision, sessionId, serverIdentity.serverId(), now);
                     store.replace(connection, playerId, snapshot);
-                    if (!touchSession(connection, playerId, sessionId, leaseEpoch, "READY", now)) {
+                    if (!sessions.touchSession(connection, playerId, sessionId, leaseEpoch, "READY", now)) {
                         connection.rollback();
                         synchronized (entry) {
                             entry.loadState = PlayerStateLoadState.STALE;
@@ -1503,22 +1344,12 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                             connection.rollback();
                             return false;
                         }
-                        try (PreparedStatement statement = connection.prepareStatement(
-                                "DELETE FROM lmcore_player_state_session " +
-                                        "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND lease_epoch = ?")) {
-                            statement.setString(1, pluginKey);
-                            statement.setString(2, stateKey());
-                            statement.setString(3, playerId.toString());
-                            statement.setString(4, sessionId);
-                            statement.setLong(5, leaseEpoch);
-                            int deleted = statement.executeUpdate();
-                            if (deleted == 0) {
-                                connection.rollback();
-                                synchronized (entry) {
-                                    entry.loadState = PlayerStateLoadState.STALE;
-                                }
-                                return false;
+                        if (!sessions.deleteSession(connection, playerId, sessionId, leaseEpoch)) {
+                            connection.rollback();
+                            synchronized (entry) {
+                                entry.loadState = PlayerStateLoadState.STALE;
                             }
+                            return false;
                         }
                         if (!deadline.active()) {
                             connection.rollback();
@@ -1790,62 +1621,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
         }
 
         private <R> CompletableFuture<R> enqueue(UUID playerId, TaskSupplier<R> supplier) {
-            while (true) {
-                CompletableFuture<?> previous = playerOperations.get(playerId);
-                CompletableFuture<R> next;
-                if (previous == null) {
-                    next = schedule(supplier);
-                    if (playerOperations.putIfAbsent(playerId, next) == null) {
-                        cleanupOperation(playerId, next);
-                        return next;
-                    }
-                    continue;
-                }
-                next = previous.handle((ignored, throwable) -> null)
-                        .thenCompose(ignored -> schedule(supplier));
-                if (playerOperations.replace(playerId, previous, next)) {
-                    cleanupOperation(playerId, next);
-                    return next;
-                }
-            }
-        }
-
-        private <R> void cleanupOperation(UUID playerId, CompletableFuture<R> future) {
-            future.whenComplete((result, throwable) -> {
-                CompletableFuture<?> current = playerOperations.get(playerId);
-                if (current == future) {
-                    playerOperations.remove(playerId, future);
-                }
-            });
-        }
-
-        private <R> CompletableFuture<R> schedule(TaskSupplier<R> supplier) {
-            CompletableFuture<R> future = new CompletableFuture<R>();
-            try {
-                executor.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            future.complete(invokeSupplier(supplier));
-                        } catch (Throwable throwable) {
-                            future.completeExceptionally(throwable);
-                        }
-                    }
-                });
-            } catch (RuntimeException exception) {
-                future.completeExceptionally(exception);
-            }
-            return future;
-        }
-
-        private <R> R invokeSupplier(TaskSupplier<R> supplier) {
-            try {
-                return supplier.get();
-            } catch (RuntimeException exception) {
-                throw exception;
-            } catch (Exception exception) {
-                throw new RuntimeException(exception);
-            }
+            return playerOperations.enqueue(playerId, supplier);
         }
 
         private void ensureCoordinatorTables(DatabaseService database) {
@@ -1858,40 +1634,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                     return;
                 }
                 try (Connection connection = openConnection(database)) {
-                    if (schemaAutoMigrate) {
-                        try (Statement statement = connection.createStatement()) {
-                            statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_session (" +
-                                    "plugin_key VARCHAR(64) NOT NULL," +
-                                    "state_key VARCHAR(64) NOT NULL," +
-                                    "player_uuid VARCHAR(36) NOT NULL," +
-                                    "session_id VARCHAR(36) NOT NULL," +
-                                    "owner_server_id VARCHAR(64) NOT NULL," +
-                                    "load_state VARCHAR(16) NOT NULL," +
-                                    "acquired_at BIGINT NOT NULL," +
-                                    "touched_at BIGINT NOT NULL," +
-                                    "lease_epoch BIGINT NOT NULL DEFAULT 0," +
-                                    "transfer_id VARCHAR(36)," +
-                                    "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
-                            ensureSessionLeaseEpochColumn(statement);
-                            ensureSessionTransferIdColumn(statement);
-                            statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_revision (" +
-                                    "plugin_key VARCHAR(64) NOT NULL," +
-                                    "state_key VARCHAR(64) NOT NULL," +
-                                    "player_uuid VARCHAR(36) NOT NULL," +
-                                    "revision BIGINT NOT NULL," +
-                                    "updated_at BIGINT NOT NULL," +
-                                    "updated_by_server VARCHAR(64) NOT NULL," +
-                                    "updated_by_session VARCHAR(36) NOT NULL," +
-                                    "PRIMARY KEY (plugin_key, state_key, player_uuid)) ENGINE=InnoDB");
-                            PlayerStateTransferIntentStore.ensureTable(statement);
-                        }
-                    } else {
-                        SchemaReport report = inspectCoordinatorSchema(connection);
-                        if (!report.valid()) {
-                            throw new IllegalStateException("player-state schema invalid and player-state.schema-auto-migrate=false: "
-                                    + report.problemSummary());
-                        }
-                    }
+                    PlayerStateCoordinatorSchema.ensure(connection, schemaAutoMigrate);
                     DefaultPlayerStateSyncService.this.coordinatorTablesReady.put(coordinatorKey, Boolean.TRUE);
                 } catch (Exception exception) {
                     throw new IllegalStateException("Failed to initialize player-state coordination tables for " + pluginKey + "/" + stateKey(), exception);
@@ -1911,17 +1654,8 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             }
             ensureCoordinatorTables(database);
             long now = System.currentTimeMillis();
-            try (Connection connection = openConnection(database);
-                 PreparedStatement statement = connection.prepareStatement(
-                         "UPDATE lmcore_player_state_session SET touched_at = ? " +
-                                 "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND lease_epoch = ?")) {
-                statement.setLong(1, now);
-                statement.setString(2, pluginKey);
-                statement.setString(3, stateKey());
-                statement.setString(4, playerId.toString());
-                statement.setString(5, sessionId);
-                statement.setLong(6, leaseEpoch);
-                boolean refreshed = statement.executeUpdate() > 0;
+            try (Connection connection = openConnection(database)) {
+                boolean refreshed = sessions.heartbeatSession(connection, playerId, sessionId, leaseEpoch, now);
                 if (!refreshed) {
                     synchronized (entry) {
                         entry.loadState = PlayerStateLoadState.STALE;
@@ -1933,30 +1667,7 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
 
         private SessionRow currentSessionRow(DatabaseService database, UUID playerId) throws SQLException {
             try (Connection connection = openConnection(database)) {
-                return currentSessionRow(connection, playerId);
-            }
-        }
-
-        private SessionRow currentSessionRow(Connection connection, UUID playerId) throws SQLException {
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT session_id, owner_server_id, load_state, touched_at, lease_epoch, transfer_id " +
-                            "FROM lmcore_player_state_session WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
-                statement.setString(1, pluginKey);
-                statement.setString(2, stateKey());
-                statement.setString(3, playerId.toString());
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        return null;
-                    }
-                    return new SessionRow(
-                            resultSet.getString("session_id"),
-                            resultSet.getString("owner_server_id"),
-                            resultSet.getString("load_state"),
-                            resultSet.getLong("touched_at"),
-                            resultSet.getLong("lease_epoch"),
-                            resultSet.getString("transfer_id")
-                    );
-                }
+                return sessions.currentSessionRow(connection, playerId);
             }
         }
 
@@ -1970,47 +1681,13 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             try (Connection connection = openConnection(database)) {
                 connection.setAutoCommit(false);
                 try {
-                    PlayerStateTransferIntentStore.createIfAbsent(connection, new PlayerStateTransferIntent(
-                            pluginKey,
-                            stateKey(),
-                            transferId,
-                            playerId,
-                            serverIdentity.serverId(),
-                            targetServerId,
-                            PlayerStateTransferIntentStore.STATE_REQUESTED,
-                            fencingToken,
-                            now,
-                            deadlineAt,
-                            null,
-                            null,
-                            null
-                    ));
+                    sessions.createTransferIntentIfAbsent(connection, playerId, transferId, fencingToken,
+                            serverIdentity.serverId(), targetServerId, now, deadlineAt);
                     connection.commit();
                 } catch (SQLException exception) {
                     rollbackQuietly(connection);
                     throw exception;
                 }
-            }
-        }
-
-        private boolean markSessionTransferReady(Connection connection,
-                                                 UUID playerId,
-                                                 String sessionId,
-                                                 long leaseEpoch,
-                                                 String transferId,
-                                                 long touchedAt) throws SQLException {
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "UPDATE lmcore_player_state_session SET load_state = ?, touched_at = ?, transfer_id = ? " +
-                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND lease_epoch = ?")) {
-                statement.setString(1, "TRANSFER_READY");
-                statement.setLong(2, touchedAt);
-                statement.setString(3, transferId);
-                statement.setString(4, pluginKey);
-                statement.setString(5, stateKey());
-                statement.setString(6, playerId.toString());
-                statement.setString(7, sessionId);
-                statement.setLong(8, leaseEpoch);
-                return statement.executeUpdate() > 0;
             }
         }
 
@@ -2020,199 +1697,11 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
                     && current.transferId != null;
         }
 
-        private PreparedTransferAcquireResult tryConsumePreparedTransfer(Connection connection,
-                                                                         UUID playerId,
-                                                                         SessionRow prepared,
-                                                                         String newSessionId,
-                                                                         long acquiredAt) throws SQLException {
-            if (prepared.transferId == null) {
-                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_ID_MISSING");
-            }
-            PlayerStateTransferIntent intent = PlayerStateTransferIntentStore.find(connection, pluginKey, stateKey(), prepared.transferId);
-            if (intent == null) {
-                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_INTENT_MISSING");
-            }
-            if (!playerId.equals(intent.playerId())) {
-                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_PLAYER_MISMATCH");
-            }
-            if (!prepared.ownerServerId.equalsIgnoreCase(intent.sourceServerId())) {
-                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_SOURCE_MISMATCH");
-            }
-            if (!PlayerStateTransferIntentStore.STATE_READY.equals(intent.state())) {
-                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_NOT_READY");
-            }
-            if (intent.deadlineAt() <= acquiredAt) {
-                return new PreparedTransferAcquireResult(false, 0L, PlayerStateTransferIntentStore.ERROR_DEADLINE_EXPIRED);
-            }
-            if (!serverIdentity.serverId().equalsIgnoreCase(intent.targetServerId())) {
-                return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_TARGET_MISMATCH");
-            }
-
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "UPDATE lmcore_player_state_session " +
-                            "SET session_id = ?, owner_server_id = ?, load_state = ?, acquired_at = ?, touched_at = ?, transfer_id = NULL, lease_epoch = lease_epoch + 1 " +
-                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND owner_server_id = ? " +
-                            "AND load_state = ? AND transfer_id = ? AND lease_epoch = ?")) {
-                statement.setString(1, newSessionId);
-                statement.setString(2, serverIdentity.serverId());
-                statement.setString(3, "LOADING");
-                statement.setLong(4, acquiredAt);
-                statement.setLong(5, acquiredAt);
-                statement.setString(6, pluginKey);
-                statement.setString(7, stateKey());
-                statement.setString(8, playerId.toString());
-                statement.setString(9, prepared.sessionId);
-                statement.setString(10, prepared.ownerServerId);
-                statement.setString(11, "TRANSFER_READY");
-                statement.setString(12, prepared.transferId);
-                statement.setLong(13, prepared.leaseEpoch);
-                if (statement.executeUpdate() <= 0) {
-                    return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_SESSION_STALE");
-                }
-            }
-
-            SessionRow acquired = currentSessionRow(connection, playerId);
-            if (acquired != null && newSessionId.equals(acquired.sessionId)) {
-                return new PreparedTransferAcquireResult(true, acquired.leaseEpoch, null);
-            }
-            return new PreparedTransferAcquireResult(false, 0L, "TRANSFER_SESSION_STALE");
-        }
-
-        private SessionAcquireResult tryAcquireSession(Connection connection, UUID playerId, String sessionId, long acquiredAt) throws SQLException {
-            long staleBefore = acquiredAt - Math.max(1000L, options.sessionLeaseMillis());
-            try (PreparedStatement update = connection.prepareStatement(
-                    "UPDATE lmcore_player_state_session SET session_id = ?, owner_server_id = ?, load_state = ?, acquired_at = ?, touched_at = ?, transfer_id = NULL, lease_epoch = lease_epoch + 1 " +
-                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND (owner_server_id = ? OR touched_at <= ?)")) {
-                update.setString(1, sessionId);
-                update.setString(2, serverIdentity.serverId());
-                update.setString(3, "LOADING");
-                update.setLong(4, acquiredAt);
-                update.setLong(5, acquiredAt);
-                update.setString(6, pluginKey);
-                update.setString(7, stateKey());
-                update.setString(8, playerId.toString());
-                update.setString(9, serverIdentity.serverId());
-                update.setLong(10, staleBefore);
-                if (update.executeUpdate() > 0) {
-                    SessionRow acquired = currentSessionRow(connection, playerId);
-                    if (acquired != null && sessionId.equals(acquired.sessionId)) {
-                        return new SessionAcquireResult(true, acquired.leaseEpoch);
-                    }
-                    return new SessionAcquireResult(false, 0L);
-                }
-            }
-
-            try (PreparedStatement insert = connection.prepareStatement(
-                    "INSERT INTO lmcore_player_state_session " +
-                            "(plugin_key, state_key, player_uuid, session_id, owner_server_id, load_state, acquired_at, touched_at, lease_epoch) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-                insert.setString(1, pluginKey);
-                insert.setString(2, stateKey());
-                insert.setString(3, playerId.toString());
-                insert.setString(4, sessionId);
-                insert.setString(5, serverIdentity.serverId());
-                insert.setString(6, "LOADING");
-                insert.setLong(7, acquiredAt);
-                insert.setLong(8, acquiredAt);
-                insert.setLong(9, 1L);
-                try {
-                    return insert.executeUpdate() > 0
-                            ? new SessionAcquireResult(true, 1L)
-                            : new SessionAcquireResult(false, 0L);
-                } catch (SQLException duplicate) {
-                    if (isDuplicateKey(duplicate)) {
-                        return new SessionAcquireResult(false, 0L);
-                    }
-                    throw duplicate;
-                }
-            }
-        }
-
-        private boolean touchSession(Connection connection, UUID playerId, String sessionId, long leaseEpoch, String loadState, long touchedAt) throws SQLException {
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "UPDATE lmcore_player_state_session SET load_state = ?, touched_at = ?, transfer_id = NULL " +
-                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ? AND session_id = ? AND lease_epoch = ?")) {
-                statement.setString(1, loadState);
-                statement.setLong(2, touchedAt);
-                statement.setString(3, pluginKey);
-                statement.setString(4, stateKey());
-                statement.setString(5, playerId.toString());
-                statement.setString(6, sessionId);
-                statement.setLong(7, leaseEpoch);
-                return statement.executeUpdate() > 0;
-            }
-        }
-
         private boolean leaseExpired(SessionRow current, long now) {
             if (current == null) {
                 return true;
             }
             return current.touchedAt + Math.max(1000L, options.sessionLeaseMillis()) <= now;
-        }
-
-        private long currentRevision(Connection connection, UUID playerId) throws SQLException {
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT revision FROM lmcore_player_state_revision WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
-                statement.setString(1, pluginKey);
-                statement.setString(2, stateKey());
-                statement.setString(3, playerId.toString());
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    return resultSet.next() ? resultSet.getLong(1) : 0L;
-                }
-            }
-        }
-
-        private void upsertRevision(Connection connection, UUID playerId, long revision, String sessionId, long updatedAt) throws SQLException {
-            try (PreparedStatement update = connection.prepareStatement(
-                    "UPDATE lmcore_player_state_revision SET revision = ?, updated_at = ?, updated_by_server = ?, updated_by_session = ? " +
-                            "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
-                update.setLong(1, revision);
-                update.setLong(2, updatedAt);
-                update.setString(3, serverIdentity.serverId());
-                update.setString(4, sessionId);
-                update.setString(5, pluginKey);
-                update.setString(6, stateKey());
-                update.setString(7, playerId.toString());
-                if (update.executeUpdate() > 0) {
-                    return;
-                }
-            }
-
-            try (PreparedStatement insert = connection.prepareStatement(
-                    "INSERT INTO lmcore_player_state_revision " +
-                            "(plugin_key, state_key, player_uuid, revision, updated_at, updated_by_server, updated_by_session) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
-                insert.setString(1, pluginKey);
-                insert.setString(2, stateKey());
-                insert.setString(3, playerId.toString());
-                insert.setLong(4, revision);
-                insert.setLong(5, updatedAt);
-                insert.setString(6, serverIdentity.serverId());
-                insert.setString(7, sessionId);
-                try {
-                    insert.executeUpdate();
-                } catch (SQLException duplicate) {
-                    if (!isDuplicateKey(duplicate)) {
-                        throw duplicate;
-                    }
-                    try (PreparedStatement retry = connection.prepareStatement(
-                            "UPDATE lmcore_player_state_revision SET revision = ?, updated_at = ?, updated_by_server = ?, updated_by_session = ? " +
-                                    "WHERE plugin_key = ? AND state_key = ? AND player_uuid = ?")) {
-                        retry.setLong(1, revision);
-                        retry.setLong(2, updatedAt);
-                        retry.setString(3, serverIdentity.serverId());
-                        retry.setString(4, sessionId);
-                        retry.setString(5, pluginKey);
-                        retry.setString(6, stateKey());
-                        retry.setString(7, playerId.toString());
-                        if (retry.executeUpdate() > 0) {
-                            return;
-                        }
-                    }
-                    throw new SQLException("Failed to upsert player-state revision after duplicate-key retry for "
-                            + pluginKey + "/" + stateKey() + "/" + playerId);
-                }
-            }
         }
 
         private void requestHandoff(UUID playerId, String ownerServerId) {
@@ -2250,60 +1739,6 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             return jdbcUrl + "|" + driver;
         }
 
-        private void ensureSessionLeaseEpochColumn(Statement statement) throws SQLException {
-            try {
-                statement.execute("ALTER TABLE lmcore_player_state_session " +
-                        "ADD COLUMN lease_epoch BIGINT NOT NULL DEFAULT 0");
-            } catch (SQLException exception) {
-                if (!isDuplicateColumn(exception)) {
-                    throw exception;
-                }
-            }
-        }
-
-        private void ensureSessionTransferIdColumn(Statement statement) throws SQLException {
-            try {
-                statement.execute("ALTER TABLE lmcore_player_state_session " +
-                        "ADD COLUMN transfer_id VARCHAR(36)");
-            } catch (SQLException exception) {
-                if (!isDuplicateColumn(exception)) {
-                    throw exception;
-                }
-            }
-        }
-
-        private boolean isDuplicateKey(SQLException exception) {
-            SQLException current = exception;
-            while (current != null) {
-                String sqlState = current.getSQLState();
-                String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
-                if ("23505".equals(sqlState)
-                        || current.getErrorCode() == 1062
-                        || (current instanceof SQLIntegrityConstraintViolationException && message.contains("duplicate"))) {
-                    return true;
-                }
-                current = current.getNextException();
-            }
-            return false;
-        }
-
-        private boolean isDuplicateColumn(SQLException exception) {
-            SQLException current = exception;
-            while (current != null) {
-                String sqlState = current.getSQLState();
-                String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase();
-                if ("42S21".equals(sqlState)
-                        || current.getErrorCode() == 1060
-                        || current.getErrorCode() == 42121
-                        || message.contains("duplicate column")
-                        || message.contains("column already exists")) {
-                    return true;
-                }
-                current = current.getNextException();
-            }
-            return false;
-        }
-
         private final class ReleaseDeadline {
             private final long deadlineNanos;
             private final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -2331,70 +1766,6 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             }
         }
 
-        private final class SessionRow {
-            private final String sessionId;
-            private final String ownerServerId;
-            private final String loadState;
-            private final long touchedAt;
-            private final long leaseEpoch;
-            private final String transferId;
-
-            private SessionRow(String sessionId, String ownerServerId, String loadState, long touchedAt, long leaseEpoch, String transferId) {
-                this.sessionId = sessionId;
-                this.ownerServerId = ownerServerId;
-                this.loadState = loadState;
-                this.touchedAt = touchedAt;
-                this.leaseEpoch = leaseEpoch;
-                this.transferId = transferId;
-            }
-        }
-
-        private final class SessionAcquireResult {
-            private final boolean acquired;
-            private final long leaseEpoch;
-
-            private SessionAcquireResult(boolean acquired, long leaseEpoch) {
-                this.acquired = acquired;
-                this.leaseEpoch = leaseEpoch;
-            }
-        }
-
-        private final class PreparedTransferAcquireResult {
-            private final boolean acquired;
-            private final long leaseEpoch;
-            private final String errorCode;
-
-            private PreparedTransferAcquireResult(boolean acquired, long leaseEpoch, String errorCode) {
-                this.acquired = acquired;
-                this.leaseEpoch = leaseEpoch;
-                this.errorCode = errorCode;
-            }
-        }
-    }
-
-    private interface TaskSupplier<R> {
-        R get() throws Exception;
-    }
-
-    private static final class SchemaReport {
-        private final List<String> lines = new ArrayList<String>();
-        private final List<String> problems = new ArrayList<String>();
-
-        private void addLine(String line) {
-            lines.add(line);
-        }
-
-        private void addProblem(String problem) {
-            problems.add(problem);
-        }
-
-        private boolean valid() {
-            return problems.isEmpty();
-        }
-
-        private String problemSummary() {
-            return joinValues(problems);
-        }
     }
 
     private static final class TransferDiagnostics {

@@ -1,13 +1,24 @@
 ---
 title: Current Task
 type: task
-status: execution-downstream-runtime-acceptance
-last_verified: 2026-05-01
+status: lmcore-refactor-pge-pass
+last_verified: 2026-05-06
 ---
 
 # 背景
 
 `LmCore-v2` 是从 `F:/mcplugins/LmCore` 拆出的 PlayerState V2 独立验证仓库。V2 已完成 lease epoch、transfer intent、source prepare、target consume、Waterfall intent mode、reaper、schema 诊断和统一 release smoke。
+
+# 2026-05-06 P1/P2 内部重构收口
+
+本轮按 P/G/E 多 agent 计划完成 `PlayerState -> Command -> Database` 三块内部结构拆分，目标是降低大类职责而不改变运行合同。
+
+- PlayerState：新增 `PlayerStateCoordinatorSchema`、`PlayerStateOperationQueue`、`PlayerStateSessionRepository`，`DefaultPlayerStateSyncService` 仍保留 facade、handle 编排、transfer fail-closed、dirty 保存和 reaper 聚合；本轮未抽 `DefaultPlayerStateHandle`。
+- Command：`LmCoreCommand` 收缩为 `/lmcore` 单入口 router，新增 `LmCoreCommandContext`、`LmCoreSubCommand` 和各子命令类；`LmCorePlugin` 仍只注册同一个 executor/tab completer。
+- Database：新增 `DatabaseProfileSettings`、`DatabaseProfileState`、`DatabaseProfileLoader`、`DatabaseProfileFactory`，`DefaultDatabaseService` 保留 `synchronized reload`、`volatile` 状态发布、fallback 和状态消息 facade。
+- 范围约束：未修改 `cc.mcstory.lmcore.api.*`、`config.yml`、`plugin.yml`、`waterfall-bridge/**`；未做 Economy provider 策略化或 Execution step handler 策略化。
+- 验收：`cmd.exe /d /s /c "mvn test"` 通过 121 tests；`cmd.exe /d /s /c "mvn -f waterfall-bridge/pom.xml test"` 通过 10 tests；`git diff --check` 通过，仅有 Git CRLF 提示。
+- 未验证：本轮按计划没有运行 `mvn package`，因此没有复制新 jar 到本地测试服，也没有做 test-cell 运行态 smoke。
 
 # 当前目标
 
