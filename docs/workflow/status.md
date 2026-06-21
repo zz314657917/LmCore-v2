@@ -2,7 +2,7 @@
 phase: done
 qa_mode: plugin
 current_sprint: lmcore-refactor-p1-p2
-updated: 2026-05-06
+updated: 2026-05-10
 ---
 
 # LmCore-v2 Refactor Workflow
@@ -38,3 +38,11 @@ Refactor large internal services without changing public API, configuration, plu
   - `git diff --check`
 - `mvn package` was intentionally not run in this workflow because package-phase deployment copies jars into local test-server plugin directories.
 - Economy provider strategy and Execution step-handler strategy are intentionally deferred.
+
+## 2026-05-10 Current Baseline
+
+This workflow file now serves primarily as the accepted closeout for the `PlayerState -> Command -> Database` internal refactor pass.
+
+- The repository's active baseline has already moved beyond pure internal refactoring.
+- `knowledge/tasks/current-task.md` and `knowledge/05-current-focus.md` now also carry the stable runtime/API baseline: `ExpressionService` / `RuleService` / `ActionService`, `CostService` / `RewardService`, safe `ExecutionService`, and the current PlayerState V2 multi-server sample matrix.
+- When resuming work, read this file as the historical workflow gate for that refactor round, not as the only current truth source.

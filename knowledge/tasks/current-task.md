@@ -2,12 +2,20 @@
 title: Current Task
 type: task
 status: lmcore-refactor-pge-pass
-last_verified: 2026-05-06
+last_verified: 2026-05-10
 ---
 
 # 背景
 
 `LmCore-v2` 是从 `F:/mcplugins/LmCore` 拆出的 PlayerState V2 独立验证仓库。V2 已完成 lease epoch、transfer intent、source prepare、target consume、Waterfall intent mode、reaper、schema 诊断和统一 release smoke。
+
+# 2026-05-10 当前口径修正
+
+`docs/workflow/status.md` 仍保留 2026-05-06 那轮内部重构 workflow 快照，但当前仓库默认心智已经继续前进：
+
+- 不应再把 `LmCore-v2` 只理解成“内部重构仓库”。
+- 当前稳定主线同时包含 PlayerState V2 多服样本、runtime 公共 API、安全 `ExecutionService` 和多批下游接入事实。
+- 后续续做时，优先把本文件与 `knowledge/05-current-focus.md` 当作当前事实源，再把 `docs/workflow/status.md` 视为历史门禁记录。
 
 # 2026-05-06 P1/P2 内部重构收口
 
