@@ -1,35 +1,37 @@
-# LmCore-v2 P1/P2 Internal Refactor Spec
+# LmCore-v2 1.20.1 / Lightfall Compatibility Spec
 
 ## Summary
 
-This workflow reduces the size and responsibility of three internal implementation areas while preserving the existing public and runtime contracts.
+This workflow advances LmCore's 1.20.1 compatibility from an initial Arclight command smoke toward a repeatable matrix that covers both the Bukkit-side plugin and the proxy-side bridge used by the user's Lightfall BC fork.
 
 ## Non-Goals
 
-- No public API changes.
-- No configuration or plugin descriptor changes.
-- No new feature behavior.
-- No deployment/package workflow changes.
-- No Economy or ExecutionService strategy refactor in this sprint.
+- No split into legacy / modern artifacts in this sprint.
+- No Java 17 language features or Java 17-only library APIs.
+- No broad rewrite of PlayerState, runtime, economy, or bridge protocol.
+- No claim of full official 1.20.1 support until the full Phase 2 matrix passes.
+- No secrets, real passwords, or production configs in repo files.
 
 ## Required Outcomes
 
-- `DefaultPlayerStateSyncService` delegates coordinator schema, operation queue, and coordinator-table SQL concerns to internal collaborators.
-- `LmCoreCommand` remains the single `/lmcore` executor/tab completer but routes subcommands through smaller command handlers and a context object.
-- `DefaultDatabaseService` remains the registry facade while profile settings/loading/factory/state concerns are split into package-private internal classes.
+- Bukkit-side status/diagnostics make the Java runtime, bytecode target, Bukkit version, and bridge readiness easier to verify on 1.20.1.
+- Proxy-side bridge records enough proxy identity/version information to distinguish Waterfall/Bungee/Lightfall in logs or diagnostics.
+- `waterfall-bridge` packaging/deploy behavior avoids implying that the proxy plugin belongs in a Bukkit plugin directory.
+- Tests cover new compatibility formatting or detection behavior where feasible.
 
 ## Behavioral Invariants
 
-- PlayerState keeps same-player serial execution and different-player parallelism.
-- PlayerState operations still fail fast from the Bukkit primary thread where the current code requires it.
-- PlayerState transfer, lease, dirty, schema-cache, and reaper semantics remain unchanged.
-- `/lmcore` permission, help, unknown command behavior, async callbacks, and tab completion remain unchanged.
-- Database reload keeps unchanged usable pools and preserves fallback/state messages.
+- Existing `/lmcore` commands keep their current permissions and successful output shape, only adding compatibility diagnostics.
+- Existing bridge protocol version and payload layout remain compatible.
+- Existing PlayerState transfer barrier success / timeout behavior remains unchanged.
+- Existing 1.12.2 build and tests remain green.
 
 ## Verification
 
-Targeted tests must pass after each sprint. Final verification must include:
+Final verification should include:
 
-- `cmd.exe /d /s /c "mvn test"`
-- `cmd.exe /d /s /c "mvn -f waterfall-bridge/pom.xml test"`
+- `mvn -Dtest=RuntimeCompatibilityStatusTest,LmCoreCommandTest test`
+- `mvn test`
+- `mvn -f waterfall-bridge/pom.xml test`
 - `git diff --check`
+- Runtime smoke where resources are available; otherwise document unverified runtime paths and the manual command sequence.

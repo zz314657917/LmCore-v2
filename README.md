@@ -1,6 +1,6 @@
 # LmCore
 
-LmCore 是 Lm 系列插件的公共依赖插件，目标环境为 Java 8、Spigot/Paper/CatServer 1.12.2，并尽量保持向高版本服务端兼容。
+LmCore 是 Lm 系列插件的公共依赖插件，采用单 jar 双版本兼容：插件字节码目标仍为 Java 8，legacy 基线为 Spigot/Paper/CatServer 1.12.2；1.20.1 已纳入已验证运行矩阵，1.20.1 服务端运行时使用 Java 17。
 
 > 本目录是 `LmCore-v2` 独立仓库，用于继续玩家状态跨服一致性 V2 重构；V1 仓库保留在 `F:/mcplugins/LmCore`，不要在 V1 内继续追加 V2 改动。
 
@@ -8,7 +8,7 @@ LmCore 是 Lm 系列插件的公共依赖插件，目标环境为 Java 8、Spigo
 
 ## 当前提供的能力
 
-- `serverId()` / `serverDisplayName()`：统一当前服务器标识，支持通过 Waterfall 桥接在空服时自动识别子服名
+- `serverId()` / `serverDisplayName()`：统一当前服务器标识，支持通过代理端桥接在空服时自动识别子服名
 - `DatabaseService`：统一 MySQL 连接池与多 profile 管理
 - `AiService`：OpenAI-compatible `/chat/completions` 请求
 - `JsonService`：统一 Gson 入口
@@ -100,7 +100,7 @@ String parsed = core.placeholders().parse(player, text);
 
 ### 物品库 API
 
-`ItemService` 支持解析并发放外部物品库表达式。MythicMobs 和 NeigeItems 都是软依赖；依赖缺失、API 不兼容或物品 ID 不存在时会返回失败结果，不会禁用 LmCore。
+`ItemService` 支持构建 Bukkit 原生物品，也支持解析并发放外部物品库表达式。MythicMobs 和 NeigeItems 都是软依赖；依赖缺失、API 不兼容或物品 ID 不存在时会返回失败结果，不会禁用 LmCore。
 
 ```java
 ItemService items = LmCoreApi.require(ItemService.class);
@@ -222,9 +222,9 @@ if (registration != null) {
 - `%lmcore_server_display_name%`
 - `%lmcore_server_status%`
 
-其中 `%lmcore_server_id%` 就是当前通过 Waterfall 桥接或本地 fallback 得到的统一服务器 ID。
+其中 `%lmcore_server_id%` 就是当前通过代理端桥接或本地 fallback 得到的统一服务器 ID。
 
-## Waterfall 子服名桥接
+## 代理端子服名桥接
 
 如果不想在每个业务插件里单独维护 `server.id`，可以让所有插件统一调用：
 
@@ -235,13 +235,13 @@ String serverId = LmCoreApi.serverId();
 ### 设计目标
 
 - Bukkit 侧统一从 `LmCore` 读取 `serverId()`
-- 无玩家在线时，仍然可以从 Waterfall 识别当前子服
+- 无玩家在线时，仍然可以从 Waterfall / Lightfall / Bungee 兼容代理识别当前子服
 - 不需要为每个业务插件单独配置子服名
 
 ### 部署方式
 
 1. 后端服继续安装 `LmCore`
-2. Waterfall 额外安装 `lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar`
+2. 代理端额外安装 `lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar`
 3. 两端配置相同的 `shared-secret`
 4. 后端服启用 `server.proxy-bridge.enabled: true`
 
@@ -267,10 +267,10 @@ player-state:
   proxy-transfer-barrier:
     enabled: true
     timeout-ms: 5000
-    channel: "LmCorePS"
+    channel: "lmcore:ps"
 ```
 
-Waterfall `plugins/LmCoreWaterfallBridge/config.yml` 示例：
+代理端 `plugins/LmCoreWaterfallBridge/config.yml` 示例：
 
 ```yaml
 listener:
@@ -286,23 +286,23 @@ matcher:
 player-state-transfer-barrier:
   enabled: true
   timeout-ms: 5000
-  channel: "LmCorePS"
+  channel: "lmcore:ps"
   fail-message: "角色数据正在保存，请稍后再试。"
 ```
 
 ### 匹配规则
 
-- 优先按 Waterfall `servers` 里的目标地址和后端服上报的本机地址集合 + 端口匹配
-- 如果主机名无法命中，但该端口在 Waterfall 中唯一，可回退为“唯一端口匹配”
+- 优先按代理端 `servers` 里的目标地址和后端服上报的本机地址集合 + 端口匹配
+- 如果主机名无法命中，但该端口在代理端配置中唯一，可回退为“唯一端口匹配”
 - 如果桥接失败，`LmCore` 会继续使用本地 `server.id` 或 `server-name` 作为 fallback
 
 ### 玩家状态转服屏障
 
-启用 `player-state-transfer-barrier` 后，Waterfall 会在玩家从源服转到目标服前先向源服 LmCore 发送 `prepare-transfer-intent`。源服保存 dirty 状态并写入 `TRANSFER_READY` intent 后，代理才重新发起转服；目标服加载时按 `pluginKey/stateKey/transferId + lease_epoch` fencing 原子接管。超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照或旧服迟到删除新 session。
+启用 `player-state-transfer-barrier` 后，代理端会在玩家从源服转到目标服前先向源服 LmCore 发送 `prepare-transfer-intent`。源服保存 dirty 状态并写入 `TRANSFER_READY` intent 后，代理才重新发起转服；目标服加载时按 `pluginKey/stateKey/transferId + lease_epoch` fencing 原子接管。超时或失败会取消本次转服并提示稍后重试，避免目标服读到旧快照或旧服迟到删除新 session。
 
 `player-state.transfer-reaper-interval-seconds` 会定期把过期 transfer intent 标记为 `EXPIRED`，并刷新 `/lmcore status` 中的 transfer 统计；配置为 `0` 可关闭定时 reaper。
 
-默认 plugin message channel 使用 `LmCorePS`，是为了兼容 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
+默认 plugin message channel 使用 `lmcore:ps`，同时满足 1.13+ 的命名空间格式和 Bukkit 1.12.2 的 20 字符 channel 限制。两端必须配置成同一个 channel。
 
 业务插件接入玩家状态 V2 前先阅读 `knowledge/09-player-state-integration-contract.md`。核心约束是：只在 `ensureLoaded` 返回 `READY` 后读写 snapshot，保存失败态必须 fail-closed，不能在 Bukkit 主线程阻塞等待 `flush/release`，也不能绕过 LmCore 直接写协调表。
 
@@ -310,7 +310,7 @@ player-state-transfer-barrier:
 
 ### 转服 smoke 脚本
 
-`scripts/Invoke-WaterfallBridgeSmoke.ps1` 用于本地 Waterfall/BC 转服验证，支持 `-Scenario success` 和 `-Scenario source-timeout`：
+`scripts/Invoke-WaterfallBridgeSmoke.ps1` 用于本地 Waterfall / Lightfall / BC 转服验证，支持 `-Scenario success` 和 `-Scenario source-timeout`：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -SkipBuild -Scenario success -PlayerName Bot -TargetServer cell-03
@@ -318,7 +318,7 @@ powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps
 powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps1" -UseTestCellBc -Scenario success -PlayerName Bot -TargetServer cell-03
 ```
 
-`source-timeout` 只在 test-cell 部署阶段临时把源服 player-state channel 改为 `LmCoreNoAck`，让代理等待源服 ack 超时；脚本结束会按部署快照恢复临时文件，不会向生产配置开放故障注入开关。`-Json` 会输出 `ok/scenario/source/target/expectedOutcome/observedState/cleanup` 等字段，便于 bot 或 CI 读取。
+`source-timeout` 只在 test-cell 部署阶段临时把源服 player-state channel 改为 `lmcore:noack`，让代理等待源服 ack 超时；脚本结束会按部署快照恢复临时文件，不会向生产配置开放故障注入开关。`-Json` 会输出 `ok/scenario/source/target/expectedOutcome/observedState/cleanup` 等字段，便于 bot 或 CI 读取。
 
 ### 限制
 
@@ -335,6 +335,15 @@ powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps
 /lmcore playerstate status <玩家|UUID>
 /lmcore playerstate transfers <玩家|UUID> [数量]
 /lmcore playerstate reaper run
+/lmcore playerstate selftest <玩家|UUID> [timeoutMillis]
+/lmcore redis selftest [topic]
+/lmcore chat selftest <玩家> [message...]
+/lmcore chat playerchat-selftest <玩家> [message...]
+/lmcore economy selftest <玩家> [vault player_points player_currency:money]
+/lmcore runtime eval <玩家> <表达式>
+/lmcore runtime selftest <玩家>
+/lmcore item selftest <玩家> [material]
+/lmcore item resolve <玩家> mm-SkeletonKingSword*2
 /lmcore item give <玩家> mm-SkeletonKingSword*2
 /lmcore item give <玩家> mm-SkeletonKingSword*{ri:1:4}
 /lmcore item give <玩家> ni-item_id::{"key":"value"}*2
@@ -343,7 +352,7 @@ powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps
 /lmcore testai 你好
 ```
 
-`playerstate status` 会异步查询每个已注册 state handle 的本地状态与数据库 session；`playerstate transfers` 会列出该玩家最近的 transfer intent；`playerstate reaper run` 只会把已超过 deadline 且仍未完成的 intent 标记为 `EXPIRED`，不会删除 session。
+`playerstate status` 会异步查询每个已注册 state handle 的本地状态与数据库 session；`playerstate transfers` 会列出该玩家最近的 transfer intent；`playerstate reaper run` 只会把已超过 deadline 且仍未完成的 intent 标记为 `EXPIRED`，不会删除 session。`playerstate selftest` 会注册/复用 LmCore 内部诊断 handle，执行 ensure/save/flush/release、验证临时 marker 已持久化并清理测试行；它不会调用 `releaseAll` 释放同玩家的业务 handle。`redis selftest` 只验证 RedisEventService 的订阅/发布往返，不承载业务 payload 语义。`chat selftest` 触发 Bukkit fallback 聊天捕获诊断；`chat playerchat-selftest` 在 PlayerChat 插件存在时触发 `PlayerChannelChatEvent` 和 `PlayerChannelTellEvent` 反射事件路径。`runtime selftest` 会覆盖 Expression/Rule/Action/Cost/Reward/Execution 基础链路，其中经济与奖励只走 validate，不执行扣款或发奖；唯一可见副作用是一条安全的玩家 message。
 
 `/lmcore status` 的玩家状态区会额外输出风险提示：SQL 超时关闭、后台队列接近满、以及最老未完成 transfer intent 的等待时间。
 
@@ -377,11 +386,14 @@ F:/minecraft/server/paper-1.12.2/plugins/LmCore.jar
 
 ## 兼容说明
 
-- Java 8
-- Bukkit/Spigot/Paper/CatServer 1.12.2
+- 插件字节码目标：Java 8
+- 运行矩阵：Bukkit/Spigot/Paper/CatServer 1.12.2；Arclight 1.20.1；Paper 1.20.1 专项 smoke
+- 1.20.1 服务端运行时：Java 17
 - PlaceholderAPI 为硬依赖
 - PlayerChat、PlayerCurrency、Vault、PlayerPoints、MythicMobs、NeigeItems 为可选依赖
 - 默认优先使用服务器现有的 `com.mysql.jdbc.Driver`，也支持 `com.mysql.cj.jdbc.Driver`
+- 1.20.1 / Arclight 已覆盖 PlaceholderAPI present、配置默认值补齐、Redis pub/sub、Runtime 与 PlayerState selftest、Bukkit fallback 聊天、PlayerChat present 反射事件、PlayerCurrency present、Vault/XConomy present、PlayerPoints 临时 fixture present、ItemService 原生物品、MythicMobs 4.x 旧 API 可达、MythicMobs 5.x / NeigeItems 1.15.21 API 不兼容可诊断失败、Lightfall modern 后端转服 success/source-timeout，以及 LMMasterLoot 真实业务 handle 和 GUI 抽奖闭环。`/lmcore economy selftest` 是只读诊断，只读取 provider 可用性、余额和 `has(0)`，不会扣款或发钱；`/lmcore runtime selftest` 会验证 runtime 服务链路但只执行安全 message；`/lmcore playerstate selftest` 只写 LmCore 内部诊断表并在结束时清理 marker；`/lmcore item resolve` 只解析外部物品库表达式，不发放物品。
+- NeigeItems 结论按平台区分：Paper 1.20.1 + `NeigeItems-1.21.151 + ni-ExampleItem::{}*1` 已通过真实发放 smoke，判据为 `given=1`、`dropped=0`、`cleanup=1`；Arclight 1.20.1 下 NeigeItems 1.21.x 仍是插件自身平台初始化不兼容的负向 fixture，可诊断但不写成成功支持。普通 `ni-ExampleItem*1` 不是已通过表达式。
 
 ## 补充：日志清理与配置补全
 

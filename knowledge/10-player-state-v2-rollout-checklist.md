@@ -14,7 +14,7 @@ last_verified: 2026-04-27
 - V2 改动只从 `F:/mcplugins/LmCore-v2` 构建，不从 V1 `F:/mcplugins/LmCore` 临时拷文件。
 - Bukkit 与 Waterfall 两端都部署同一轮构建产物。
 - 后端 `server.proxy-bridge.shared-secret` 和 Waterfall `listener.shared-secret` 都已配置，且不为空。
-- 后端 `player-state.proxy-transfer-barrier.channel` 与 Waterfall `player-state-transfer-barrier.channel` 完全一致，默认 `LmCorePS`。
+- 后端 `player-state.proxy-transfer-barrier.channel` 与 Waterfall `player-state-transfer-barrier.channel` 完全一致，默认 `lmcore:ps`。
 - `/lmcore status` 不出现 `PROXY_BARRIER_DISABLED`、`PROXY_BARRIER_SECRET_EMPTY`、`PROXY_BARRIER_NOT_ACTIVE`。
 - `/lmcore status` 不长期出现 `SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS`。
 - `/lmcore playerstate schema` 输出三张协调表 `result=OK`；生产库升级前先备份。
@@ -35,7 +35,7 @@ player-state:
   proxy-transfer-barrier:
     enabled: true
     timeout-ms: 5000
-    channel: "LmCorePS"
+    channel: "lmcore:ps"
 ```
 
 Waterfall `plugins/LmCoreWaterfallBridge/config.yml`：
@@ -47,7 +47,7 @@ listener:
 player-state-transfer-barrier:
   enabled: true
   timeout-ms: 5000
-  channel: "LmCorePS"
+  channel: "lmcore:ps"
 ```
 
 # 必跑验证

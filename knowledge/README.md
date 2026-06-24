@@ -18,8 +18,11 @@ last_verified: 2026-04-27
 7. `knowledge/08-player-state-v2-hardening-plan.md`
 8. `knowledge/09-player-state-integration-contract.md`
 9. `knowledge/10-player-state-v2-rollout-checklist.md`
-10. `knowledge/tasks/current-task.md`
-11. `knowledge/tasks/timeline.md`
+10. `knowledge/11-runtime-extension-contract.md`
+11. `knowledge/12-runtime-execution-module.md`
+12. `knowledge/13-compatibility-1.20.1-plan.md`
+13. `knowledge/tasks/current-task.md`
+14. `knowledge/tasks/timeline.md`
 
 # 目录
 - `00-start-here.md`：AI 入口
@@ -32,5 +35,8 @@ last_verified: 2026-04-27
 - `08-player-state-v2-hardening-plan.md`：玩家状态 V2 硬化、smoke 与运维计划
 - `09-player-state-integration-contract.md`：下游业务插件接入玩家状态 V2 的合同
 - `10-player-state-v2-rollout-checklist.md`：玩家状态 V2 发布与灰度检查清单
+- `11-runtime-extension-contract.md`：runtime 扩展与下游接入合同
+- `12-runtime-execution-module.md`：安全玩家可见执行模块
+- `13-compatibility-1.20.1-plan.md`：1.20.1 / Arclight 双版本兼容迁移计划
 - `tasks/current-task.md`：当前任务状态
 - `tasks/timeline.md`：阶段历史时间轴

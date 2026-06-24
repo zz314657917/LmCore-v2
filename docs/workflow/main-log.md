@@ -5,3 +5,23 @@
 - 260506 12:39 | lmcore-refactor-command | implemented | Command worker | command + LmCorePlugin
 - 260506 12:42 | lmcore-refactor-database | implemented | Database worker | internal/database
 - 260506 12:47 | lmcore-refactor-p1-p2 | final QA pass | Codex | mvn test; waterfall-bridge test; git diff --check
+- 260621 21:45 | lmcore-1201-lightfall | contract-approved | Codex | docs/workflow/status.md; docs/workflow/tasks/lmcore-1201-core.md; docs/workflow/tasks/lmcore-1201-lightfall-bridge.md
+- 260621 22:49 | lmcore-1201-lightfall | final QA pass | Codex | mvn test; main package; bridge test/package/deploy dry-run; git diff --check
+- 260622 05:43 | lmcore-1201-papi | runtime smoke pass | Codex | Invoke-TestCellLmCoreDiagnostics cell-06 UseDevStackConfig
+- 260622 06:07 | lmcore-1201-redis | runtime pubsub pass | Codex | /lmcore redis selftest in cell-06 diagnostics
+- 260622 06:29 | lmcore-1201-config-defaults | runtime smoke pass | Codex | configDefaultsSmoke startup/reload in cell-06 diagnostics
+- 260622 06:52 | lmcore-1201-itemservice | runtime smoke pass | Codex | item selftest + mm/ni missing resolve in cell-06 diagnostics
+- 260622 07:08 | lmcore-1201-economy | runtime readonly smoke pass | Codex | economy selftest player_currency present in cell-06 diagnostics
+- 260622 07:25 | lmcore-1201-chat | runtime fallback smoke pass | Codex | chat selftest Bukkit fallback in cell-06 diagnostics
+- 260622 07:48 | lmcore-1201-playerstate | runtime selftest pass | Codex | playerstate selftest ensure/save/flush/release in cell-06 diagnostics
+- 260622 08:12 | lmcore-1201-runtime | runtime selftest pass | Codex | /lmcore runtime selftest covers expression/rule/action/cost/reward/execution in cell-06 diagnostics
+- 260622 08:45 | lmcore-1201-adapters | runtime present smoke pass | Codex | Vault/XConomy, PlayerPoints fixture, PlayerChat present, bridge wrapper contract, mvn test 138
+- 260622 09:23 | lmcore-1201-itemlibs | runtime adapter smoke pass | Codex | MythicMobs 4.11.1 item-not-found, MythicMobs 5.1.4 api-incompatible, NeigeItems 1.15.21 api-incompatible, LinkageError guard
+- 260622 09:42 | lmcore-1201-bridge-timeout | wrapper contract pass | Codex | modern connect-to-BC timeout supported by shared BC smoke wrapper
+- 260622 10:14 | lmcore-1201-lmml-handle | downstream handle smoke pass | Codex | LMMasterLoot /lmml count PlayerState handle on cell-08
+- 260622 11:12 | lmcore-1201-lmml-gui | downstream GUI e2e pass | Codex | LMMasterLoot GUI draw, payment, reward, claimed, win_records
+- 260622 11:58 | lmcore-1201-neigeitems | runtime itemlib success pass | Codex | NeigeItems 1.14.27 ni-ExampleItem::{}*1 success; docs updated for Lightfall boundary
+- 260622 12:38 | lmcore-1201-neigeitems-give | give selftest tool ready, fixture blocked | Codex | command/script/tests pass; cell-08 NeigeItems give blocked by kotlin-stdlib-common 2.4.0 / fastjson2 runtime dependency
+- 260622 12:50 | lmcore-1201-neigeitems-give | capacity precheck hardened | Codex | resolve+inventory simulation before real give; mvn test 147; package skipTests pass
+- 260622 13:30 | lmcore-1201-neigeitems-latest | latest matrix documented | Codex | NeigeItems-Kotlin 1.21.151 latest api-incompatible on Arclight; 1.21.x NBT/scanner platform blocker; Lightfall jar is proxy runtime
+- 260622 13:45 | lmcore-1201-current-baseline | gate refresh pass | Codex | mvn test 147; bridge test 13; package; cell-06 diagnostics ok; modern source-timeout dry-run contract added
