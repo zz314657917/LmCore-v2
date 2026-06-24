@@ -36,17 +36,20 @@ function New-FakeStepScript {
         [string]$Path,
         [string]$StepName,
         [bool]$Ok = $true,
-        [string]$ObservedState = "ok"
+        [string]$ObservedState = "ok",
+        [switch]$PrefixNoise
     )
 
     $exitCode = if ($Ok) { 0 } else { 1 }
     $okText = if ($Ok) { '$true' } else { '$false' }
+    $noiseLine = if ($PrefixNoise) { 'Write-Output "powershell.exe prefix noise"' } else { '' }
     $script = @"
 param(
     [Parameter(ValueFromRemainingArguments=`$true)]
     [string[]]`$Remaining
 )
 `$ErrorActionPreference = "Stop"
+$noiseLine
 `$countPath = "$Path.count"
 `$count = 0
 if (Test-Path -LiteralPath `$countPath) {
@@ -220,6 +223,11 @@ try {
     Assert-Equals $longDiagnostics.exitCode 0 "release smoke should preserve and parse long JSON lines from child scripts."
     Assert-Equals $longDiagnostics.json.ok $true "release smoke JSON should be ok for long diagnostics output."
     Assert-Equals $longDiagnostics.json.steps.diagnostics.ok $true "diagnostics step should be ok for long diagnostics output."
+
+    New-FakeStepScript -Path $diagnostics -StepName "diagnostics" -ObservedState "diagnostics-ok" -PrefixNoise
+    $prefixedDiagnostics = Invoke-ReleaseSmoke -SchemaScript $schema -BridgeContractScript $contract -BridgeSmokeScript $bridge -DiagnosticsScript $diagnostics
+    Assert-Equals $prefixedDiagnostics.exitCode 0 "release smoke should ignore non-JSON output before a child JSON object."
+    Assert-Equals $prefixedDiagnostics.json.steps.diagnostics.ok $true "diagnostics step should parse when prefixed by non-JSON output."
 
     New-FakeStepScript -Path $bridge -StepName "bridge-runtime" -Ok $false -ObservedState "failed"
     if (Test-Path -LiteralPath ($diagnostics + ".count")) {

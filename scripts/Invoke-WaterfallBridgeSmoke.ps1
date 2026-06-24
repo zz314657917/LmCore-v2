@@ -12,6 +12,8 @@ param(
     [ValidateSet("success", "source-timeout", "target-wrong-server", "source-crash-after-ready", "multi-handle")]
     [string]$Scenario = "success",
     [string]$BlackBoxProRoot = "F:/mcplugins/BlackBoxPro-dev-2.0",
+    [ValidateSet("legacy-1122", "modern-1201")]
+    [string]$BackendProfile = "legacy-1122",
     [string]$BcConfigPath = "",
     [string]$CellConfigPath = "",
     [string]$BotCellId = "cell-02",
@@ -20,11 +22,15 @@ param(
     [string[]]$BackendCellIds = @(),
     [string]$BcConnectHost = "localhost",
     [string]$Owner = "",
-    [string]$SharedSecret = "lmcore-test-cell-secret"
+    [string]$SharedSecret = "lmcore-test-cell-secret",
+    [switch]$UseDevStackConfig,
+    [string]$DevStackEnvPath = "F:/mcplugins/dev-stack/.env",
+    [string[]]$ModernBotExtraModJars = @()
 )
 
 $ErrorActionPreference = "Stop"
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$InitialBoundParameters = @{} + $PSBoundParameters
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $CorePom = Join-Path $RepoRoot "pom.xml"
@@ -33,8 +39,10 @@ $CoreJar = Join-Path $RepoRoot "target/lm-core-1.1.0-SNAPSHOT.jar"
 $BridgeJar = Join-Path $RepoRoot "waterfall-bridge/target/lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar"
 $DeploymentSnapshots = New-Object System.Collections.Generic.List[object]
 $BcLatestLogPath = $null
-$ScenarioBackendNoAckChannel = "LmCoreNoAck"
-$ScenarioProxyChannel = "LmCorePS"
+$ScenarioBackendNoAckChannel = "lmcore:noack"
+$ScenarioProxyChannel = "lmcore:ps"
+$ModernRequiredBackendPluginPatterns = @("PlaceholderAPI*.jar")
+$ModernConnectToBcTimeoutSec = 10
 $ScenarioProxyTimeoutMs = if ($Scenario -eq "source-timeout") { 1000 } else { 5000 }
 $ScenarioExpectedOutcome = switch ($Scenario) {
     "source-timeout" { "transfer-cancelled" }
@@ -55,9 +63,23 @@ $ScenarioUnitReason = switch ($Scenario) {
     "multi-handle" { "The test-cell runtime does not register multiple independent player-state handles, so multi-handle transfer correctness is covered at the service layer." }
     default { "" }
 }
+
+function Normalize-StringList {
+    param([string[]]$Values)
+
+    return @($Values |
+        ForEach-Object { [string]$_ } |
+        ForEach-Object { $_.Split(',') } |
+        ForEach-Object { $_.Trim().Trim('"').Trim("'") } |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+}
+
+$ModernBotExtraModJars = @(Normalize-StringList -Values $ModernBotExtraModJars)
+
 $SmokeResult = [ordered]@{
     ok = $false
     scenario = $Scenario
+    backendProfile = $BackendProfile
     source = $DefaultBackendId
     target = if ([string]::IsNullOrWhiteSpace($TargetServer)) { $TargetBackendId } else { $TargetServer }
     expectedOutcome = $ScenarioExpectedOutcome
@@ -68,10 +90,13 @@ $SmokeResult = [ordered]@{
     details = [ordered]@{
         useTestCellBc = [bool]$UseTestCellBc
         dryRun = [bool]$DryRun
+        backendProfile = $BackendProfile
         playerName = $PlayerName
         defaultBackendId = $DefaultBackendId
         targetBackendId = $TargetBackendId
         botCellId = $BotCellId
+        useDevStackConfig = [bool]$UseDevStackConfig
+        modernBotExtraModJars = @($ModernBotExtraModJars)
     }
     errors = @()
 }
@@ -94,6 +119,87 @@ function Complete-SmokeResult {
     if ($Json) {
         $SmokeResult | ConvertTo-Json -Depth 16
     }
+}
+
+function Set-ModernConnectTimeoutDetails {
+    if ($BackendProfile -ne "modern-1201") {
+        return
+    }
+
+    $SmokeResult.details.connectToBcTimeoutSec = $ModernConnectToBcTimeoutSec
+    $SmokeResult.details.connectToBcTimeoutSecPending = $false
+    $SmokeResult.details.connectToBcTimeoutSecStatus = "supported"
+    $SmokeResult.details.connectToBcTimeoutSecNote = "Run-TestCellBcSmoke.ps1 receives this value through -ConnectToBcTimeoutSec for modern backend smokes."
+}
+
+function Set-TestCellCleanupSummary {
+    param([object]$TestCellResult)
+
+    $cleanup = $null
+    if ($null -ne $TestCellResult -and $null -ne $TestCellResult.steps) {
+        $cleanup = $TestCellResult.steps.cleanup
+    }
+    if ($null -eq $cleanup) {
+        return
+    }
+
+    $SmokeResult.cleanup.testCell = [ordered]@{
+        present = $true
+        bcStopOk = if ($null -ne $cleanup.bcStop) { $cleanup.bcStop.ok } else { $null }
+        botStopped = if ($null -ne $cleanup.botStop) { $cleanup.botStop.stopped } else { $null }
+        botProcessExited = if ($null -ne $cleanup.botProcessExited) { $cleanup.botProcessExited.exited } else { $null }
+        restored = if ($null -ne $cleanup.restore) { $cleanup.restore.ok } else { $null }
+        botExtraModsRestored = $cleanup.botExtraModsRestored
+        backendProcessesExited = if ($null -ne $cleanup.backendProcessesExited) { $cleanup.backendProcessesExited.exited } else { $null }
+        launcherRemovedCount = @($cleanup.launcherRemoved).Count
+        helperRemovedCount = @($cleanup.helperRemoved).Count
+        helperRemoveError = $cleanup.helperRemoveError
+    }
+}
+
+function Get-EffectiveCellConfigPath {
+    if ([string]::IsNullOrWhiteSpace($CellConfigPath)) {
+        return (Join-Path $BlackBoxProRoot "scripts/test-cells/cells.json")
+    }
+    return $CellConfigPath
+}
+
+function Get-EffectiveBcConfigPath {
+    if ([string]::IsNullOrWhiteSpace($BcConfigPath)) {
+        return (Join-Path $BlackBoxProRoot "scripts/test-cells/cells-bc.json")
+    }
+    return $BcConfigPath
+}
+
+function Apply-BackendProfileDefaults {
+    if ($BackendProfile -eq "modern-1201") {
+        if (-not $InitialBoundParameters.ContainsKey("CellConfigPath")) {
+            $script:CellConfigPath = Join-Path $BlackBoxProRoot "scripts/test-cells/cells-1201.json"
+        }
+        if (-not $InitialBoundParameters.ContainsKey("BotCellId")) {
+            $script:BotCellId = "cell-06"
+        }
+        if (-not $InitialBoundParameters.ContainsKey("DefaultBackendId")) {
+            $script:DefaultBackendId = "cell-06"
+        }
+        if (-not $InitialBoundParameters.ContainsKey("TargetBackendId")) {
+            $script:TargetBackendId = "cell-07"
+        }
+        if (-not $InitialBoundParameters.ContainsKey("BcConnectHost")) {
+            $script:BcConnectHost = "127.0.0.1"
+        }
+    }
+
+    $SmokeResult.source = $DefaultBackendId
+    $SmokeResult.target = if ([string]::IsNullOrWhiteSpace($TargetServer)) { $TargetBackendId } else { $TargetServer }
+    $SmokeResult.details.backendProfile = $BackendProfile
+    $SmokeResult.details.defaultBackendId = $DefaultBackendId
+    $SmokeResult.details.targetBackendId = $TargetBackendId
+    $SmokeResult.details.botCellId = $BotCellId
+    $SmokeResult.details.bcConnectHost = $BcConnectHost
+    $SmokeResult.details.cellConfigPath = Get-EffectiveCellConfigPath
+    $SmokeResult.details.bcConfigPath = Get-EffectiveBcConfigPath
+    Set-ModernConnectTimeoutDetails
 }
 
 function Invoke-MavenGoal {
@@ -216,7 +322,7 @@ function Save-FileSnapshot {
 
     $resolved = [System.IO.Path]::GetFullPath($Path)
     $exists = Test-Path -LiteralPath $resolved
-    $content = if ($exists) { [System.IO.File]::ReadAllText($resolved, [System.Text.UTF8Encoding]::new($false)) } else { $null }
+    $content = if ($exists) { [System.IO.File]::ReadAllBytes($resolved) } else { $null }
     $DeploymentSnapshots.Add([pscustomobject]@{
         path = $resolved
         exists = $exists
@@ -234,24 +340,101 @@ function Set-FirstRegexGroupValue {
     return $Regex.Replace($Content, ('${1}' + $Value), 1)
 }
 
+function Read-EnvValue {
+    param(
+        [string]$Path,
+        [string]$Name
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "Dev-stack env file not found: $Path"
+    }
+
+    $line = Get-Content -LiteralPath $Path -Encoding UTF8 | Where-Object { $_ -match "^$([Regex]::Escape($Name))=" } | Select-Object -First 1
+    if ([string]::IsNullOrWhiteSpace($line)) {
+        throw "Dev-stack env value missing: $Name"
+    }
+    return ($line -replace "^$([Regex]::Escape($Name))=", '').Trim().Trim('"')
+}
+
+function Set-YamlTopLevelBlock {
+    param(
+        [string]$Content,
+        [string]$Key,
+        [string]$Block
+    )
+
+    $regex = [regex]::new("(?m)^$([regex]::Escape($Key)):\s*\r?\n(?:(?!^[A-Za-z0-9_-]+:).*(?:\r?\n|$))*")
+    $replacement = $Block.TrimEnd() + [Environment]::NewLine
+    if ($regex.IsMatch($Content)) {
+        return $regex.Replace($Content, $replacement, 1)
+    }
+
+    $separator = if ($Content.EndsWith([Environment]::NewLine)) { "" } else { [Environment]::NewLine }
+    return $Content + $separator + [Environment]::NewLine + $replacement
+}
+
+function Set-BackendDevStackConfig {
+    param([string]$Content)
+
+    $mysqlPassword = Read-EnvValue -Path $DevStackEnvPath -Name "LM_DEV_MYSQL_PASSWORD"
+    $mysqlUser = Read-EnvValue -Path $DevStackEnvPath -Name "LM_DEV_MYSQL_USER"
+    $mysqlDatabase = Read-EnvValue -Path $DevStackEnvPath -Name "LM_DEV_MYSQL_DATABASE"
+    $mysqlPort = Read-EnvValue -Path $DevStackEnvPath -Name "LM_DEV_MYSQL_PORT"
+
+    $databaseBlock = @"
+database:
+  default:
+    enabled: true
+    driver: "legacy"
+    host: "127.0.0.1"
+    port: $mysqlPort
+    database: "$mysqlDatabase"
+    username: "$mysqlUser"
+    password: "$mysqlPassword"
+    params: "useSSL=false&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+    pool:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout-ms: 10000
+      idle-timeout-ms: 600000
+      max-lifetime-ms: 1800000
+      leak-detection-threshold-ms: 0
+"@
+    $redisBlock = @"
+redis:
+  enabled: true
+  host: "127.0.0.1"
+  port: 6380
+  database: 0
+  username: ""
+  password: ""
+  ssl: false
+  channel: "lmcore:events"
+  connect-timeout-ms: 3000
+  reconnect-delay-millis: 5000
+"@
+
+    $Content = Set-YamlTopLevelBlock -Content $Content -Key "database" -Block $databaseBlock
+    return Set-YamlTopLevelBlock -Content $Content -Key "redis" -Block $redisBlock
+}
+
 function Set-BackendBarrierChannel {
     param(
         [string]$Content,
         [string]$BarrierChannel
     )
 
-    $barrierChannelRegex = [regex]::new('(?m)^(    channel:\s*).+$')
-    if ($barrierChannelRegex.IsMatch($Content)) {
-        return Set-FirstRegexGroupValue -Content $Content -Regex $barrierChannelRegex -Value ('"' + $BarrierChannel + '"')
-    }
-
     $block = "  proxy-transfer-barrier:" + [Environment]::NewLine +
         "    enabled: true" + [Environment]::NewLine +
         "    timeout-ms: 5000" + [Environment]::NewLine +
         "    channel: `"$BarrierChannel`""
-    $playerStateRootRegex = [regex]::new('(?m)^player-state:\s*$')
-    if ($playerStateRootRegex.IsMatch($Content)) {
-        return $playerStateRootRegex.Replace($Content, ("player-state:" + [Environment]::NewLine + $block), 1)
+    $playerStateRegex = [regex]::new('(?m)^player-state:\s*\r?\n(?:^  [^\r\n]*(?:\r?\n|$))*')
+    if ($playerStateRegex.IsMatch($Content)) {
+        $existing = $playerStateRegex.Match($Content).Value
+        $withoutBarrier = [regex]::Replace($existing, '(?m)^  proxy-transfer-barrier:\s*\r?\n(?:^    [^\r\n]*(?:\r?\n|$))*', '')
+        $replacement = $withoutBarrier.TrimEnd() + [Environment]::NewLine + $block + [Environment]::NewLine
+        return $playerStateRegex.Replace($Content, $replacement, 1)
     }
 
     $separator = if ($Content.EndsWith([Environment]::NewLine)) { "" } else { [Environment]::NewLine }
@@ -336,11 +519,98 @@ function Restore-DeploymentSnapshots {
             if (-not (Test-Path -LiteralPath $dir)) {
                 New-Item -ItemType Directory -Path $dir -Force | Out-Null
             }
-            [System.IO.File]::WriteAllText($snapshot.path, [string]$snapshot.content, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllBytes($snapshot.path, [byte[]]$snapshot.content)
         } elseif (Test-Path -LiteralPath $snapshot.path) {
             Remove-Item -LiteralPath $snapshot.path -Force
         }
     }
+}
+
+function Save-AndRemovePluginVariants {
+    param(
+        [string]$PluginDir,
+        [string[]]$Patterns
+    )
+
+    if (-not (Test-Path -LiteralPath $PluginDir)) {
+        return
+    }
+
+    foreach ($pattern in $Patterns) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $PluginDir -File -Filter $pattern -ErrorAction SilentlyContinue)) {
+            Save-FileSnapshot -Path $file.FullName
+            if (-not $DryRun) {
+                Remove-Item -LiteralPath $file.FullName -Force
+            }
+        }
+    }
+}
+
+function Copy-RequiredBackendPluginFromSource {
+    param(
+        [string]$SourcePluginDir,
+        [string]$TargetPluginDir,
+        [string]$Pattern,
+        [string]$TargetCellId
+    )
+
+    $targetExisting = @(Get-ChildItem -LiteralPath $TargetPluginDir -File -Filter $Pattern -ErrorAction SilentlyContinue)
+    if ($targetExisting.Count -gt 0) {
+        return [ordered]@{
+            cellId = $TargetCellId
+            pattern = $Pattern
+            copied = $false
+            reason = "already-present"
+            target = @($targetExisting | ForEach-Object { $_.FullName })
+        }
+    }
+
+    $source = @(Get-ChildItem -LiteralPath $SourcePluginDir -File -Filter $Pattern -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1)
+    if ($source.Count -eq 0) {
+        throw "Required modern backend dependency not found in source backend plugins: $Pattern ($SourcePluginDir)"
+    }
+
+    $targetPath = Join-Path $TargetPluginDir $source[0].Name
+    if (-not ($DeploymentSnapshots | Where-Object { $_.path -eq [System.IO.Path]::GetFullPath($targetPath) })) {
+        Save-FileSnapshot -Path $targetPath
+    }
+    if (-not $DryRun) {
+        if (-not (Test-Path -LiteralPath $TargetPluginDir)) {
+            New-Item -ItemType Directory -Path $TargetPluginDir -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $source[0].FullName -Destination $targetPath -Force
+    }
+
+    return [ordered]@{
+        cellId = $TargetCellId
+        pattern = $Pattern
+        copied = $true
+        source = $source[0].FullName
+        target = $targetPath
+    }
+}
+
+function Deploy-ModernBackendDependencies {
+    param(
+        [object]$CellConfig,
+        [string[]]$BackendIds
+    )
+
+    if ($BackendProfile -ne "modern-1201") {
+        return @()
+    }
+
+    $sourceCell = Get-TestCellById -Config $CellConfig -CellId $DefaultBackendId
+    $sourcePluginDir = Join-Path $sourceCell.serverDir "plugins"
+    $results = New-Object System.Collections.Generic.List[object]
+    foreach ($cellId in @($BackendIds | Where-Object { $_ -ne $DefaultBackendId })) {
+        $targetCell = Get-TestCellById -Config $CellConfig -CellId $cellId
+        $targetPluginDir = Join-Path $targetCell.serverDir "plugins"
+        foreach ($pattern in $ModernRequiredBackendPluginPatterns) {
+            $results.Add((Copy-RequiredBackendPluginFromSource -SourcePluginDir $sourcePluginDir -TargetPluginDir $targetPluginDir -Pattern $pattern -TargetCellId $cellId)) | Out-Null
+        }
+    }
+    return @($results.ToArray())
 }
 
 function Set-BackendLmCoreConfig {
@@ -359,6 +629,9 @@ function Set-BackendLmCoreConfig {
     $sharedSecretRegex = [regex]::new('(?m)^(    shared-secret:\s*).+$')
     $content = Set-FirstRegexGroupValue -Content $content -Regex $serverIdRegex -Value $ServerId
     $content = Set-FirstRegexGroupValue -Content $content -Regex $sharedSecretRegex -Value ('"' + $SharedSecret + '"')
+    if ($UseDevStackConfig) {
+        $content = Set-BackendDevStackConfig -Content $content
+    }
     $barrierChannel = if ($Scenario -eq "source-timeout" -and $ServerId -eq $DefaultBackendId) {
         $ScenarioBackendNoAckChannel
     } else {
@@ -411,13 +684,17 @@ function Deploy-LmCoreToTestCells {
     $bcServerDir = Resolve-RelativePath -BaseDir $bcBaseDir -Path $bcConfig.serverDir
     $script:BcLatestLogPath = Join-Path $bcServerDir "logs/latest.log"
     $backendIds = Get-NormalizedBackendIds
+    $SmokeResult.details.backendDependencyDeployment = @(Deploy-ModernBackendDependencies -CellConfig $cellConfig -BackendIds $backendIds)
 
     foreach ($cellId in $backendIds) {
         $cell = Get-TestCellById -Config $cellConfig -CellId $cellId
         $pluginDir = Join-Path $cell.serverDir "plugins"
         $lmCoreJarTarget = Join-Path $pluginDir "LmCore.jar"
         $lmCoreConfigTarget = Join-Path $pluginDir "LmCore/config.yml"
-        Save-FileSnapshot -Path $lmCoreJarTarget
+        Save-AndRemovePluginVariants -PluginDir $pluginDir -Patterns @("LmCore*.jar", "lm-core*.jar")
+        if (-not ($DeploymentSnapshots | Where-Object { $_.path -eq [System.IO.Path]::GetFullPath($lmCoreJarTarget) })) {
+            Save-FileSnapshot -Path $lmCoreJarTarget
+        }
         Save-FileSnapshot -Path $lmCoreConfigTarget
         if (-not $DryRun) {
             if (-not (Test-Path -LiteralPath $pluginDir)) {
@@ -459,6 +736,9 @@ function Invoke-TestCellBcSmoke {
         "-BcConnectHost", $BcConnectHost,
         "-CrossServerCommandTemplate", "lmcorebridge send {target}"
     )
+    if ($BackendProfile -eq "modern-1201") {
+        $args += @("-ConnectToBcTimeoutSec", [string]$ModernConnectToBcTimeoutSec)
+    }
     if (-not [string]::IsNullOrWhiteSpace($BcConfigPath)) {
         $args += @("-BcConfigPath", $BcConfigPath)
     }
@@ -467,6 +747,10 @@ function Invoke-TestCellBcSmoke {
     }
     if (-not [string]::IsNullOrWhiteSpace($Owner)) {
         $args += @("-Owner", $Owner)
+    }
+    $modernExtraMods = @($ModernBotExtraModJars | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($modernExtraMods.Count -gt 0) {
+        $args += @("-ModernBotExtraModJars", ($modernExtraMods -join ","))
     }
 
     Write-SmokeHost "[LmCore] Running BC smoke with command template: lmcorebridge send {target}"
@@ -512,12 +796,20 @@ function Invoke-TestCellBcSmoke {
     }
 
     if ($exitCode -ne 0 -or -not $jsonResult -or -not $jsonResult.ok) {
+        if ($jsonResult) {
+            $SmokeResult.details.testCell = $jsonResult
+            Set-TestCellCleanupSummary -TestCellResult $jsonResult
+        } elseif (-not [string]::IsNullOrWhiteSpace($text)) {
+            $SmokeResult.details.testCellText = $text
+        }
         throw "Run-TestCellBcSmoke failed."
     }
     return $result
 }
 
 try {
+    Apply-BackendProfileDefaults
+
     if (-not (Test-Path -LiteralPath $BridgePom)) {
         throw "waterfall bridge pom not found: $BridgePom"
     }
@@ -548,18 +840,32 @@ try {
         $SmokeResult.ok = $true
     } elseif ($UseTestCellBc) {
         try {
-            Deploy-LmCoreToTestCells
             if ($Scenario -eq "source-timeout") {
                 $SmokeResult.details.faultInjection = "source backend channel is temporarily set to $ScenarioBackendNoAckChannel while proxy sends $ScenarioProxyChannel"
                 $SmokeResult.details.proxyTimeoutMs = $ScenarioProxyTimeoutMs
             }
             if ($DryRun) {
+                if (-not [string]::IsNullOrWhiteSpace($ScenarioUnitTest)) {
+                    throw "unexpected unit-backed dry-run branch"
+                }
+                $SmokeResult.details.deploymentPreview = [ordered]@{
+                    cellConfigPath = Get-EffectiveCellConfigPath
+                    bcConfigPath = Get-EffectiveBcConfigPath
+                    backendCellIds = @(Get-NormalizedBackendIds)
+                    bridgeJar = $BridgeJar
+                    coreJar = $CoreJar
+                    requiredBackendPluginPatterns = if ($BackendProfile -eq "modern-1201") { $ModernRequiredBackendPluginPatterns } else { @() }
+                    connectToBcTimeoutSec = if ($BackendProfile -eq "modern-1201") { $ModernConnectToBcTimeoutSec } else { $null }
+                    connectToBcTimeoutSecPending = if ($BackendProfile -eq "modern-1201") { $false } else { $null }
+                }
                 Write-SmokeHost "[LmCore] DryRun enabled; skipped starting BC/test-cells."
                 $SmokeResult.observedState = "dry-run"
                 $SmokeResult.ok = $true
             } else {
+                Deploy-LmCoreToTestCells
                 $testCellResult = Invoke-TestCellBcSmoke
                 $SmokeResult.details.testCell = $testCellResult.json
+                Set-TestCellCleanupSummary -TestCellResult $testCellResult.json
                 if ($Scenario -eq "source-timeout") {
                     $timeoutObservation = Get-SourceTimeoutObservation
                     $SmokeResult.details.timeoutObservation = $timeoutObservation
@@ -598,17 +904,18 @@ try {
     Write-SmokeHost "[LmCore] Waterfall bridge bot smoke checklist"
     Write-SmokeHost "1. Start the proxy with LmCoreWaterfallBridge loaded."
     Write-SmokeHost "2. Make sure Bukkit LmCore and Waterfall bridge use the same player-state channel and shared secret."
-    Write-SmokeHost "3. Run on proxy console: lmcorebridge servers"
+    Write-SmokeHost "3. Run on proxy console: lmcorebridge status"
+    Write-SmokeHost "4. Run on proxy console: lmcorebridge servers"
 
     $HasPlayer = -not [string]::IsNullOrWhiteSpace($PlayerName)
     $HasTarget = -not [string]::IsNullOrWhiteSpace($TargetServer)
     if ($HasPlayer -and $HasTarget) {
-        Write-SmokeHost "4. Run on proxy console: lmcorebridge send $PlayerName $TargetServer"
-        Write-SmokeHost "5. Or run as bot/player: /lmcorebridge send $TargetServer"
+        Write-SmokeHost "5. Run on proxy console: lmcorebridge send $PlayerName $TargetServer"
+        Write-SmokeHost "6. Or run as bot/player: /lmcorebridge send $TargetServer"
     } else {
-        Write-SmokeHost "4. Re-run with -PlayerName <name> -TargetServer <server> to print exact transfer commands."
-        Write-SmokeHost "5. Manual command format: lmcorebridge send <player> <server>"
-        Write-SmokeHost "6. Bot/player command format: /lmcorebridge send <server>"
+        Write-SmokeHost "5. Re-run with -PlayerName <name> -TargetServer <server> to print exact transfer commands."
+        Write-SmokeHost "6. Manual command format: lmcorebridge send <player> <server>"
+        Write-SmokeHost "7. Bot/player command format: /lmcorebridge send <server>"
     }
 
     Write-SmokeHost ""

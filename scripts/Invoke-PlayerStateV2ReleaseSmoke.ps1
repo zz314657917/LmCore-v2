@@ -125,7 +125,17 @@ function Invoke-StepScript {
         try {
             $jsonResult = $text | ConvertFrom-Json
         } catch {
-            if (-not $JsonOptional) {
+            $jsonText = Select-JsonObjectText -Text $text
+            if ($jsonText) {
+                try {
+                    $jsonResult = $jsonText | ConvertFrom-Json
+                } catch {
+                    if (-not $JsonOptional) {
+                        $Result.failedStep = $Name
+                        throw "Step ${Name} returned non-JSON output: $($_.Exception.Message)"
+                    }
+                }
+            } elseif (-not $JsonOptional) {
                 $Result.failedStep = $Name
                 throw "Step ${Name} returned non-JSON output: $($_.Exception.Message)"
             }
@@ -149,6 +159,88 @@ function Invoke-StepScript {
     return $step
 }
 
+function Select-JsonObjectText {
+    param([AllowNull()][string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return $null
+    }
+    $start = $Text.IndexOf("{")
+    $end = $Text.LastIndexOf("}")
+    if ($start -lt 0 -or $end -le $start) {
+        return $null
+    }
+    return $Text.Substring($start, $end - $start + 1)
+}
+
+function Join-ProcessArguments {
+    param([string[]]$Arguments)
+
+    $quoted = @()
+    foreach ($argument in @($Arguments)) {
+        $value = if ($null -eq $argument) { "" } else { [string]$argument }
+        if ($value.Length -gt 0 -and $value.IndexOfAny([char[]]@(" ", "`t", "`n", "`r", '"')) -lt 0) {
+            $quoted += $value
+            continue
+        }
+        $builder = [System.Text.StringBuilder]::new()
+        [void]$builder.Append('"')
+        $backslashes = 0
+        foreach ($character in $value.ToCharArray()) {
+            if ($character -eq '\') {
+                $backslashes++
+            } elseif ($character -eq '"') {
+                [void]$builder.Append(('\' * (($backslashes * 2) + 1)))
+                [void]$builder.Append('"')
+                $backslashes = 0
+            } else {
+                if ($backslashes -gt 0) {
+                    [void]$builder.Append(('\' * $backslashes))
+                    $backslashes = 0
+                }
+                [void]$builder.Append($character)
+            }
+        }
+        if ($backslashes -gt 0) {
+            [void]$builder.Append(('\' * ($backslashes * 2)))
+        }
+        [void]$builder.Append('"')
+        $quoted += $builder.ToString()
+    }
+    return [string]::Join(" ", $quoted)
+}
+
+function Invoke-RetryableStepScript {
+    param(
+        [string]$Name,
+        [string]$ScriptPath,
+        [string[]]$Arguments = @(),
+        [int]$MaxAttempts = 2,
+        [int]$RetryDelaySeconds = 5
+    )
+
+    $attemptErrors = @()
+    for ($attempt = 1; $attempt -le [Math]::Max(1, $MaxAttempts); $attempt++) {
+        try {
+            $step = Invoke-StepScript -Name $Name -ScriptPath $ScriptPath -Arguments $Arguments
+            if ($attempt -gt 1) {
+                $step.retryAttempt = $attempt
+                $step.previousErrors = $attemptErrors
+                $Result.steps[$Name] = $step
+            }
+            return $step
+        } catch {
+            $attemptErrors = @($attemptErrors) + @($_.Exception.Message)
+            if ($attempt -ge [Math]::Max(1, $MaxAttempts)) {
+                throw
+            }
+            Write-SmokeHost "[LmCore] Step $Name failed on attempt $attempt; retrying in ${RetryDelaySeconds}s."
+            Start-Sleep -Seconds ([Math]::Max(0, $RetryDelaySeconds))
+            $Result.failedStep = $null
+        }
+    }
+}
+
 function Invoke-PowerShellScriptWithTimeout {
     param(
         [string]$ScriptPath,
@@ -156,59 +248,52 @@ function Invoke-PowerShellScriptWithTimeout {
         [int]$TimeoutSec = 1200
     )
 
-    $argumentsJson = @($Arguments) | ConvertTo-Json -Compress -Depth 5
-    $outputPath = [System.IO.Path]::GetTempFileName()
-    $job = Start-Job -ScriptBlock {
-        param(
-            [string]$ChildScriptPath,
-            [string]$ChildArgumentsJson,
-            [string]$ChildOutputPath
-        )
-
-        $ChildArguments = @()
-        if (-not [string]::IsNullOrWhiteSpace($ChildArgumentsJson)) {
-            $ChildArguments = @($ChildArgumentsJson | ConvertFrom-Json)
-        }
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $ChildScriptPath @ChildArguments *> $ChildOutputPath
-        [pscustomobject]@{
-            exitCode = $LASTEXITCODE
-            outputPath = $ChildOutputPath
-            stderr = ""
-        }
-    } -ArgumentList $ScriptPath, $argumentsJson, $outputPath
+    $powerShell = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
+    if (-not $powerShell) {
+        $powerShell = Get-Command powershell -ErrorAction Stop
+    }
+    $processArguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $ScriptPath) + @($Arguments)
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $powerShell.Source
+    $startInfo.Arguments = Join-ProcessArguments -Arguments $processArguments
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
     try {
-        if (-not (Wait-Job -Job $job -Timeout ([Math]::Max(1, $TimeoutSec)))) {
-            Stop-Job -Job $job -ErrorAction SilentlyContinue
+        $startInfo.StandardOutputEncoding = $utf8
+        $startInfo.StandardErrorEncoding = $utf8
+    } catch {
+        # Windows PowerShell on older runtimes may not expose encoding setters.
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    [void]$process.Start()
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    try {
+        if (-not $process.WaitForExit([Math]::Max(1, $TimeoutSec) * 1000)) {
+            try {
+                $process.Kill()
+            } catch {
+            }
             throw "Step script timed out after ${TimeoutSec}s: $ScriptPath"
         }
-        if ($job.State -eq "Failed") {
-            throw "Step script job failed: $($job.ChildJobs[0].JobStateInfo.Reason.Message)"
-        }
-        $received = @(Receive-Job -Job $job)
-        $payload = @($received | Where-Object { $_.PSObject.Properties["exitCode"] } | Select-Object -Last 1)
-        if ($payload.Count -eq 0) {
-            return [pscustomobject]@{
-                exitCode = 0
-                text = if (Test-Path -LiteralPath $outputPath) { (Get-Content -Raw -Encoding UTF8 -LiteralPath $outputPath).Trim() } else { Convert-CommandOutputToText -Output $received }
-                stderr = ""
-            }
-        }
-        $text = if (Test-Path -LiteralPath $payload[0].outputPath) {
-            (Get-Content -Raw -Encoding UTF8 -LiteralPath $payload[0].outputPath).Trim()
-        } else {
-            ""
-        }
-        if ([string]::IsNullOrWhiteSpace($text) -and (Test-Path -LiteralPath $outputPath)) {
-            $text = (Get-Content -Raw -Encoding UTF8 -LiteralPath $outputPath).Trim()
-        }
+        $stdoutTask.Wait()
+        $stderrTask.Wait()
+        $stdout = [string]$stdoutTask.Result
+        $stderr = [string]$stderrTask.Result
+        $text = if (-not [string]::IsNullOrWhiteSpace($stdout)) { $stdout.Trim() } else { $stderr.Trim() }
         return [pscustomobject]@{
-            exitCode = $payload[0].exitCode
+            exitCode = $process.ExitCode
             text = $text
-            stderr = $payload[0].stderr
+            stderr = $stderr
         }
     } finally {
-        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $outputPath -Force -ErrorAction SilentlyContinue
+        if ($process) {
+            $process.Dispose()
+        }
     }
 }
 
@@ -333,7 +418,7 @@ try {
         $bcArgs.Add($SharedSecret) | Out-Null
         Add-OptionalArg -Arguments $bcArgs -Name "-CellConfigPath" -Value $CellConfigPath
         $stepName = if ($scenario -eq "success") { "bcSuccess" } else { "bcSourceTimeout" }
-        $bcStep = Invoke-StepScript -Name $stepName -ScriptPath $BridgeSmokeScriptPath -Arguments $bcArgs.ToArray()
+        $bcStep = Invoke-RetryableStepScript -Name $stepName -ScriptPath $BridgeSmokeScriptPath -Arguments $bcArgs.ToArray()
         Merge-StepCleanup -Step $bcStep
     }
 

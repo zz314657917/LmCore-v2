@@ -544,7 +544,7 @@ player-state:
   proxy-transfer-barrier:
     enabled: true
     timeout-ms: 5000
-    channel: "LmCorePS"
+    channel: "lmcore:ps"
     fail-message: "Player data is saving, please retry later."
 "@
     [System.IO.File]::WriteAllText((Join-Path $lmCoreDir 'config.yml'), $config, [System.Text.UTF8Encoding]::new($false))
@@ -571,7 +571,7 @@ server-groups:
 player-state-transfer-barrier:
   enabled: true
   timeout-ms: 5000
-  channel: "LmCorePS"
+  channel: "lmcore:ps"
   fail-message: "Player data is saving, please retry later."
 "@
     [System.IO.File]::WriteAllText((Join-Path $bridgeDir 'config.yml'), $config, [System.Text.UTF8Encoding]::new($false))
