@@ -4,9 +4,11 @@ import cc.mcstory.lmcore.api.ActionService;
 import cc.mcstory.lmcore.api.AiService;
 import cc.mcstory.lmcore.api.ChatService;
 import cc.mcstory.lmcore.api.CompatService;
+import cc.mcstory.lmcore.api.CostService;
 import cc.mcstory.lmcore.api.DatabaseRegistryService;
 import cc.mcstory.lmcore.api.DiagnosticsService;
 import cc.mcstory.lmcore.api.EconomyService;
+import cc.mcstory.lmcore.api.ExecutionService;
 import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.ItemService;
 import cc.mcstory.lmcore.api.MessageService;
@@ -15,6 +17,7 @@ import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.RedisEventService;
+import cc.mcstory.lmcore.api.RewardService;
 import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
@@ -47,6 +50,9 @@ public final class LmCoreCommandContext {
     private final ExpressionService expressions;
     private final RuleService rules;
     private final ActionService actions;
+    private final CostService costs;
+    private final RewardService rewards;
+    private final ExecutionService execution;
     private final PlaceholderService placeholders;
     private final CompatService compat;
     private final ItemService items;
@@ -70,6 +76,9 @@ public final class LmCoreCommandContext {
                                 ExpressionService expressions,
                                 RuleService rules,
                                 ActionService actions,
+                                CostService costs,
+                                RewardService rewards,
+                                ExecutionService execution,
                                 PlaceholderService placeholders,
                                 CompatService compat,
                                 ItemService items,
@@ -92,6 +101,9 @@ public final class LmCoreCommandContext {
         this.expressions = expressions;
         this.rules = rules;
         this.actions = actions;
+        this.costs = costs;
+        this.rewards = rewards;
+        this.execution = execution;
         this.placeholders = placeholders;
         this.compat = compat;
         this.items = items;
@@ -159,6 +171,18 @@ public final class LmCoreCommandContext {
 
     ActionService actions() {
         return actions;
+    }
+
+    CostService costs() {
+        return costs;
+    }
+
+    RewardService rewards() {
+        return rewards;
+    }
+
+    ExecutionService execution() {
+        return execution;
     }
 
     PlaceholderService placeholders() {

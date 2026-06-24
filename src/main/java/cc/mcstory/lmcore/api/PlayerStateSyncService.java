@@ -35,6 +35,23 @@ public interface PlayerStateSyncService {
         return 0;
     }
 
+    default PlayerStateSelftestResult selftest(UUID playerId, long timeoutMillis) {
+        return new PlayerStateSelftestResult(
+                false,
+                null,
+                null,
+                false,
+                false,
+                false,
+                false,
+                "LmCore",
+                "lmcore-selftest",
+                "",
+                0,
+                "player-state selftest unavailable"
+        );
+    }
+
     boolean releaseAll(UUID playerId, boolean flushFirst, long timeoutMillis);
 
     default boolean prepareTransfer(UUID playerId,

@@ -11,6 +11,7 @@ public final class LmCoreWaterfallBridgePlugin extends Plugin {
     private volatile PlayerStateTransferBarrier transferBarrier;
     private volatile String transferBarrierChannel;
     private volatile LmCoreBridgeCommand bridgeCommand;
+    private volatile ProxyRuntimeIdentity proxyRuntimeIdentity;
 
     @Override
     public void onEnable() {
@@ -29,6 +30,7 @@ public final class LmCoreWaterfallBridgePlugin extends Plugin {
     private synchronized void startBridge() throws IOException {
         stopBridge();
         ProxyBridgeConfig config = ProxyBridgeConfig.load(this);
+        proxyRuntimeIdentity = ProxyRuntimeIdentity.detect(getProxy());
         ProxyIdentityBridgeServer newServer = new ProxyIdentityBridgeServer(this, config);
         newServer.start();
         bridgeServer = newServer;
@@ -45,10 +47,19 @@ public final class LmCoreWaterfallBridgePlugin extends Plugin {
 
         Map<String, ?> servers = getProxy().getServers();
         getLogger().info("LmCoreWaterfallBridge 已启动，监听 " + config.getListenerHost() + ":" + config.getListenerPort()
-                + "，已发现 Waterfall 子服 " + servers.size() + " 个。");
+                + "，已发现代理子服 " + servers.size() + " 个，运行环境 " + proxyRuntimeIdentity.toLogLine() + "。");
         if (config.getSharedSecret().isEmpty()) {
             getLogger().warning("listener.shared-secret 为空，后端服请求会全部被拒绝。请尽快配置共享密钥。");
         }
+    }
+
+    ProxyRuntimeIdentity getProxyRuntimeIdentity() {
+        ProxyRuntimeIdentity identity = proxyRuntimeIdentity;
+        if (identity == null) {
+            identity = ProxyRuntimeIdentity.detect(getProxy());
+            proxyRuntimeIdentity = identity;
+        }
+        return identity;
     }
 
     private synchronized void stopBridge() {

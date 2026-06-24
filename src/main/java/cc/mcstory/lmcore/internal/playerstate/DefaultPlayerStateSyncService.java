@@ -6,6 +6,7 @@ import cc.mcstory.lmcore.api.JsonService;
 import cc.mcstory.lmcore.api.PlayerStateHandle;
 import cc.mcstory.lmcore.api.PlayerStateLoadState;
 import cc.mcstory.lmcore.api.PlayerStateSaveResult;
+import cc.mcstory.lmcore.api.PlayerStateSelftestResult;
 import cc.mcstory.lmcore.api.PlayerStateStore;
 import cc.mcstory.lmcore.api.PlayerStateSyncOptions;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
@@ -24,6 +25,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
@@ -56,6 +59,8 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private static final int DEFAULT_SQL_QUERY_TIMEOUT_SECONDS = 5;
     private static final int DEFAULT_TRANSFER_REAPER_INTERVAL_SECONDS = 30;
     private static final boolean DEFAULT_SCHEMA_AUTO_MIGRATE = true;
+    private static final String SELFTEST_STATE_KEY = "lmcore-selftest";
+    private static final long SELFTEST_DEFAULT_TIMEOUT_MILLIS = 5000L;
 
     private final Plugin corePlugin;
     private final Logger logger;
@@ -69,6 +74,8 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     private final ConcurrentMap<String, StateHandleImpl<?>> handles = new ConcurrentHashMap<String, StateHandleImpl<?>>();
     private final ConcurrentMap<String, Boolean> coordinatorTablesReady = new ConcurrentHashMap<String, Boolean>();
     private final Object coordinatorTablesLock = new Object();
+    private final Object selftestHandleLock = new Object();
+    private volatile PlayerStateHandle<SelftestSnapshot> selftestHandle;
     private volatile long defaultHandoffWaitMillis = PlayerStateSyncOptions.DEFAULT_HANDOFF_WAIT_MILLIS;
     private volatile long defaultSessionLeaseMillis = PlayerStateSyncOptions.DEFAULT_SESSION_LEASE_MILLIS;
     private volatile int queryTimeoutSeconds = DEFAULT_SQL_QUERY_TIMEOUT_SECONDS;
@@ -327,6 +334,58 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
     @Override
     public int runTransferReaper() {
         return reapExpiredTransfers();
+    }
+
+    @Override
+    public PlayerStateSelftestResult selftest(UUID playerId, long timeoutMillis) {
+        if (playerId == null) {
+            throw new IllegalArgumentException("playerId is null");
+        }
+        if (primaryThreadChecker.getAsBoolean()) {
+            logger.warning("LmCore PlayerStateSync selftest refused to block on Bukkit primary thread");
+            return selftestResult(false, null, null, false, false, false, false, "", 0,
+                    "player-state selftest must run off the primary thread");
+        }
+        long actualTimeout = timeoutMillis > 0L ? timeoutMillis : SELFTEST_DEFAULT_TIMEOUT_MILLIS;
+        PlayerStateHandle<SelftestSnapshot> handle;
+        try {
+            handle = selftestHandle();
+        } catch (Exception exception) {
+            return selftestResult(false, null, null, false, false, false, false, "", 0, safeMessage(exception));
+        }
+
+        String marker = "lmcore-playerstate-selftest-" + UUID.randomUUID().toString();
+        int value = (int) (Math.abs(System.currentTimeMillis()) % 100000L);
+        PlayerStateLoadState ensureState = null;
+        PlayerStateSaveResult saveResult = null;
+        boolean flushSucceeded = false;
+        boolean releaseSucceeded = false;
+        boolean persisted = false;
+        boolean cleanupSucceeded;
+        String error = null;
+        try {
+            ensureState = handle.ensureLoaded(playerId).get(actualTimeout, TimeUnit.MILLISECONDS);
+            if (ensureState == PlayerStateLoadState.READY) {
+                handle.setSnapshot(playerId, new SelftestSnapshot(marker, value));
+                saveResult = handle.save(playerId).get(actualTimeout, TimeUnit.MILLISECONDS);
+                flushSucceeded = handle.flush(playerId, actualTimeout);
+                persisted = isSelftestPersisted(playerId, marker, value);
+                releaseSucceeded = handle.release(playerId, true, actualTimeout);
+            }
+        } catch (Exception exception) {
+            error = safeMessage(exception);
+        } finally {
+            cleanupSucceeded = cleanupSelftest(playerId, marker);
+        }
+        boolean success = ensureState == PlayerStateLoadState.READY
+                && saveResult == PlayerStateSaveResult.SUCCESS
+                && flushSucceeded
+                && persisted
+                && releaseSucceeded
+                && cleanupSucceeded
+                && error == null;
+        return selftestResult(success, ensureState, saveResult, flushSucceeded, releaseSucceeded,
+                persisted, cleanupSucceeded, marker, value, error);
     }
 
     @Override
@@ -598,6 +657,95 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             throw new IllegalArgumentException(label + " is blank");
         }
         return value.trim();
+    }
+
+    private PlayerStateHandle<SelftestSnapshot> selftestHandle() {
+        PlayerStateHandle<SelftestSnapshot> existing = selftestHandle;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (selftestHandleLock) {
+            if (selftestHandle != null) {
+                return selftestHandle;
+            }
+            selftestHandle = register(corePlugin, new SelftestStore(), new PlayerStateSyncOptions(
+                    SELFTEST_STATE_KEY,
+                    false,
+                    true,
+                    SELFTEST_DEFAULT_TIMEOUT_MILLIS
+            ));
+            return selftestHandle;
+        }
+    }
+
+    private PlayerStateSelftestResult selftestResult(boolean success,
+                                                    PlayerStateLoadState ensureState,
+                                                    PlayerStateSaveResult saveResult,
+                                                    boolean flushSucceeded,
+                                                    boolean releaseSucceeded,
+                                                    boolean persisted,
+                                                    boolean cleanupSucceeded,
+                                                    String marker,
+                                                    int value,
+                                                    String error) {
+        return new PlayerStateSelftestResult(
+                success,
+                ensureState,
+                saveResult,
+                flushSucceeded,
+                releaseSucceeded,
+                persisted,
+                cleanupSucceeded,
+                corePlugin.getDescription().getName(),
+                SELFTEST_STATE_KEY,
+                marker,
+                value,
+                error
+        );
+    }
+
+    private boolean isSelftestPersisted(UUID playerId, String marker, int value) {
+        DatabaseService database = databases.database();
+        if (database == null || !database.isAvailable()) {
+            return false;
+        }
+        try (Connection connection = database.getConnection()) {
+            SelftestStore.ensureTable(connection);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT marker, state_value FROM lmcore_player_state_selftest WHERE player_uuid = ?"
+            )) {
+                statement.setString(1, playerId.toString());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    return resultSet.next()
+                            && marker.equals(resultSet.getString(1))
+                            && value == resultSet.getInt(2);
+                }
+            }
+        } catch (Exception exception) {
+            logger.warning("LmCore PlayerState selftest persistence check failed: " + safeMessage(exception));
+            return false;
+        }
+    }
+
+    private boolean cleanupSelftest(UUID playerId, String marker) {
+        DatabaseService database = databases.database();
+        if (database == null || !database.isAvailable()) {
+            return false;
+        }
+        try (Connection connection = database.getConnection()) {
+            SelftestStore.ensureTable(connection);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "DELETE FROM lmcore_player_state_selftest WHERE player_uuid = ? AND marker = ?"
+            )) {
+                statement.setString(1, playerId.toString());
+                statement.setString(2, marker);
+                statement.executeUpdate();
+            }
+            return true;
+        } catch (Exception exception) {
+            logger.warning("LmCore PlayerState selftest cleanup failed: " + safeMessage(exception));
+            return false;
+        }
     }
 
     private String safeMessage(Throwable throwable) {
@@ -1766,6 +1914,70 @@ public final class DefaultPlayerStateSyncService implements PlayerStateSyncServi
             }
         }
 
+    }
+
+    private static final class SelftestSnapshot {
+        private final String marker;
+        private final int value;
+
+        private SelftestSnapshot(String marker, int value) {
+            this.marker = marker;
+            this.value = value;
+        }
+    }
+
+    private static final class SelftestStore implements PlayerStateStore<SelftestSnapshot> {
+        @Override
+        public String stateKey() {
+            return SELFTEST_STATE_KEY;
+        }
+
+        @Override
+        public SelftestSnapshot load(Connection conn, UUID playerId) throws Exception {
+            ensureTable(conn);
+            try (PreparedStatement statement = conn.prepareStatement(
+                    "SELECT marker, state_value FROM lmcore_player_state_selftest WHERE player_uuid = ?"
+            )) {
+                statement.setString(1, playerId.toString());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (resultSet.next()) {
+                        return new SelftestSnapshot(resultSet.getString(1), resultSet.getInt(2));
+                    }
+                }
+            }
+            return new SelftestSnapshot("", 0);
+        }
+
+        @Override
+        public void replace(Connection conn, UUID playerId, SelftestSnapshot snapshot) throws Exception {
+            ensureTable(conn);
+            try (PreparedStatement delete = conn.prepareStatement(
+                    "DELETE FROM lmcore_player_state_selftest WHERE player_uuid = ?"
+            )) {
+                delete.setString(1, playerId.toString());
+                delete.executeUpdate();
+            }
+            try (PreparedStatement insert = conn.prepareStatement(
+                    "INSERT INTO lmcore_player_state_selftest (player_uuid, marker, state_value, updated_at) VALUES (?, ?, ?, ?)"
+            )) {
+                insert.setString(1, playerId.toString());
+                insert.setString(2, snapshot.marker);
+                insert.setInt(3, snapshot.value);
+                insert.setLong(4, System.currentTimeMillis());
+                insert.executeUpdate();
+            }
+        }
+
+        private static void ensureTable(Connection connection) throws SQLException {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_selftest ("
+                        + "player_uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
+                        + "marker VARCHAR(96) NOT NULL,"
+                        + "state_value INT NOT NULL,"
+                        + "updated_at BIGINT NOT NULL"
+                        + ")");
+            }
+        }
     }
 
     private static final class TransferDiagnostics {

@@ -82,6 +82,7 @@ public final class PlayerStateTransferMessagesTest {
         );
 
         assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.length() <= 20);
+        assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.contains(":"));
         assertTrue(response.length > 0);
     }
 

@@ -167,7 +167,7 @@ public final class DefaultCompatService implements CompatService {
 
     @Override
     public String statusMessage() {
-        return "bukkit=" + bukkitVersion + ", legacy=" + isLegacy() + ", modern=" + isModern();
+        return RuntimeCompatibilityStatus.summary(bukkitVersion, isLegacy(), isModern());
     }
 
     private ItemStack createPlayerHead(OfflinePlayer owner, String legacyName, String displayName, List<String> lore) {

@@ -61,6 +61,9 @@ final class NeigeItemsItemAdapter implements ItemLibraryAdapter {
         } catch (Exception exception) {
             logDebug("NeigeItems item resolve failed for " + expression.getId() + ": " + rootMessage(exception));
             return failure(expression, "NeigeItems item API incompatible: " + rootMessage(exception));
+        } catch (LinkageError error) {
+            logDebug("NeigeItems item resolve linkage failed for " + expression.getId() + ": " + rootMessage(error));
+            return failure(expression, "NeigeItems item API incompatible: " + rootMessage(error));
         }
     }
 

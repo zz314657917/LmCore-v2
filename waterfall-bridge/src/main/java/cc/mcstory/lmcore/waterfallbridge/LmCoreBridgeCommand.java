@@ -29,6 +29,9 @@ public final class LmCoreBridgeCommand extends Command {
             case LIST_SERVERS:
                 listServers(sender);
                 return;
+            case STATUS:
+                sendStatus(sender);
+                return;
             case SEND_SELF:
                 sendSelf(sender, request.targetServer());
                 return;
@@ -49,6 +52,9 @@ public final class LmCoreBridgeCommand extends Command {
         if ("servers".equalsIgnoreCase(action) && args.length == 1) {
             return CommandRequest.listServers();
         }
+        if ("status".equalsIgnoreCase(action) && args.length == 1) {
+            return CommandRequest.status();
+        }
         if ("send".equalsIgnoreCase(action)) {
             if (args.length == 2) {
                 return CommandRequest.sendSelf(args[1]);
@@ -67,6 +73,13 @@ public final class LmCoreBridgeCommand extends Command {
             return;
         }
         send(sender, "&aServers: &f" + String.join(", ", new TreeSet<String>(servers.keySet())));
+    }
+
+    private void sendStatus(CommandSender sender) {
+        Map<String, ServerInfo> servers = plugin.getProxy().getServers();
+        send(sender, "&aLmCoreWaterfallBridge status");
+        send(sender, "&7Proxy: &f" + plugin.getProxyRuntimeIdentity().toDiagnosticLine());
+        send(sender, "&7Registered servers: &f" + servers.size());
     }
 
     private void sendSelf(CommandSender sender, String targetServer) {
@@ -108,6 +121,7 @@ public final class LmCoreBridgeCommand extends Command {
 
     private void sendHelp(CommandSender sender) {
         send(sender, "&e/lmcorebridge servers");
+        send(sender, "&e/lmcorebridge status");
         send(sender, "&e/lmcorebridge send <server>");
         send(sender, "&e/lmcorebridge send <player> <server>");
     }
@@ -125,6 +139,7 @@ public final class LmCoreBridgeCommand extends Command {
     enum Action {
         HELP,
         LIST_SERVERS,
+        STATUS,
         SEND_SELF,
         SEND_PLAYER
     }
@@ -146,6 +161,10 @@ public final class LmCoreBridgeCommand extends Command {
 
         static CommandRequest listServers() {
             return new CommandRequest(Action.LIST_SERVERS, null, null);
+        }
+
+        static CommandRequest status() {
+            return new CommandRequest(Action.STATUS, null, null);
         }
 
         static CommandRequest sendSelf(String targetServer) {

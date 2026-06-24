@@ -1,5 +1,6 @@
 package cc.mcstory.lmcore.command;
 
+import cc.mcstory.lmcore.api.PlayerStateSelftestResult;
 import org.bukkit.command.CommandSender;
 
 import java.util.Arrays;
@@ -43,18 +44,24 @@ final class PlayerStateCommand implements LmCoreSubCommand {
             runSchema(sender);
             return;
         }
+        if ("selftest".equals(action)) {
+            runSelftest(sender, args);
+            return;
+        }
         sendPlayerStateHelp(sender);
     }
 
     @Override
     public List<String> tabComplete(CommandSender sender, String[] args) {
         if (args.length == 2) {
-            return context.filter(Arrays.asList("status", "transfers", "reaper", "schema"), args[1]);
+            return context.filter(Arrays.asList("status", "transfers", "reaper", "schema", "selftest"), args[1]);
         }
         if (args.length == 3 && "reaper".equalsIgnoreCase(args[1])) {
             return context.filter(Collections.singletonList("run"), args[2]);
         }
-        if (args.length == 3 && ("status".equalsIgnoreCase(args[1]) || "transfers".equalsIgnoreCase(args[1]))) {
+        if (args.length == 3 && ("status".equalsIgnoreCase(args[1])
+                || "transfers".equalsIgnoreCase(args[1])
+                || "selftest".equalsIgnoreCase(args[1]))) {
             return context.filter(context.onlinePlayerNames(), args[2]);
         }
         return Collections.emptyList();
@@ -152,12 +159,60 @@ final class PlayerStateCommand implements LmCoreSubCommand {
         });
     }
 
+    private void runSelftest(final CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            context.messages().sendPrefixed(sender, "&e用法: /lmcore playerstate selftest <玩家|UUID> [timeoutMillis]");
+            return;
+        }
+        final UUID playerId = context.resolvePlayerId(args[2]);
+        if (playerId == null) {
+            context.messages().sendPrefixed(sender, "&c找不到在线玩家，或 UUID 格式不正确。");
+            return;
+        }
+        final long timeoutMillis = args.length >= 4 ? context.parsePositiveInt(args[3], 5000) : 5000L;
+        context.messages().sendPrefixed(sender, "&7正在执行 player-state selftest...");
+        context.scheduler().runAsync(context.plugin(), new Runnable() {
+            @Override
+            public void run() {
+                final PlayerStateSelftestResult result;
+                try {
+                    result = context.playerStates().selftest(playerId, timeoutMillis);
+                } catch (Exception exception) {
+                    sendPlayerStateAsyncError(sender, exception);
+                    return;
+                }
+                context.scheduler().runSync(context.plugin(), new Runnable() {
+                    @Override
+                    public void run() {
+                        context.messages().sendPrefixed(sender,
+                                result.isSuccess() ? "&aPlayerState selftest PASS" : "&cPlayerState selftest FAIL");
+                        context.messages().send(sender, "&7- &fplugin=" + result.getPluginKey()
+                                + ", state-key=" + result.getStateKey()
+                                + ", player=" + playerId);
+                        context.messages().send(sender, "&7- &fensure=" + valueOrNone(result.getEnsureState())
+                                + ", save=" + valueOrNone(result.getSaveResult())
+                                + ", flush=" + result.isFlushSucceeded()
+                                + ", release=" + result.isReleaseSucceeded());
+                        context.messages().send(sender, "&7- &fpersisted=" + result.isPersisted()
+                                + ", cleanup=" + result.isCleanupSucceeded()
+                                + ", marker=" + result.getMarker()
+                                + ", value=" + result.getValue());
+                        if (!result.isSuccess()) {
+                            context.messages().send(sender, "&7- &ferror=" + valueOrNone(result.getError()));
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     private void sendPlayerStateHelp(CommandSender sender) {
         context.messages().send(sender, "&bLmCore 玩家状态命令:");
         context.messages().send(sender, "&7/lmcore playerstate status <玩家|UUID> &f- 查看本地与数据库 session");
         context.messages().send(sender, "&7/lmcore playerstate transfers <玩家|UUID> [数量] &f- 查看最近 transfer intent");
         context.messages().send(sender, "&7/lmcore playerstate reaper run &f- 手动标记过期 transfer intent");
         context.messages().send(sender, "&7/lmcore playerstate schema &f- 只读检查玩家状态协调表 schema");
+        context.messages().send(sender, "&7/lmcore playerstate selftest <玩家|UUID> [timeoutMillis] &f- 运行 save/flush/release 自测");
     }
 
     private void sendPlayerStateAsyncLines(final CommandSender sender, final String title, final List<String> lines) {
@@ -179,5 +234,9 @@ final class PlayerStateCommand implements LmCoreSubCommand {
                 context.messages().sendPrefixed(sender, "&c玩家状态诊断失败: " + context.rootMessage(exception));
             }
         });
+    }
+
+    private String valueOrNone(Object value) {
+        return value == null ? "none" : String.valueOf(value);
     }
 }

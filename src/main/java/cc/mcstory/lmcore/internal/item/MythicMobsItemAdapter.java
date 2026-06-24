@@ -57,6 +57,9 @@ final class MythicMobsItemAdapter implements ItemLibraryAdapter {
         } catch (Exception exception) {
             logDebug("MythicMobs item resolve failed for " + expression.getId() + ": " + rootMessage(exception));
             return failure(expression, "MythicMobs item API incompatible: " + rootMessage(exception));
+        } catch (LinkageError error) {
+            logDebug("MythicMobs item resolve linkage failed for " + expression.getId() + ": " + rootMessage(error));
+            return failure(expression, "MythicMobs item API incompatible: " + rootMessage(error));
         }
     }
 

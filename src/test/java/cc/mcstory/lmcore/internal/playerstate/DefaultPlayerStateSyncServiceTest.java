@@ -6,6 +6,7 @@ import cc.mcstory.lmcore.api.JsonService;
 import cc.mcstory.lmcore.api.PlayerStateHandle;
 import cc.mcstory.lmcore.api.PlayerStateLoadState;
 import cc.mcstory.lmcore.api.PlayerStateSaveResult;
+import cc.mcstory.lmcore.api.PlayerStateSelftestResult;
 import cc.mcstory.lmcore.api.PlayerStateStore;
 import cc.mcstory.lmcore.api.PlayerStateSyncOptions;
 import cc.mcstory.lmcore.api.RedisEventEnvelope;
@@ -306,6 +307,59 @@ public class DefaultPlayerStateSyncServiceTest {
         assertEquals(PlayerStateLoadState.STALE, handle.loadState(PLAYER_ID));
         assertEquals("00000000-0000-0000-0000-00000000beef", readSessionId(PLAYER_ID));
         assertEquals(-1, readLevel("stale-release"));
+    }
+
+    @Test
+    public void selftestCoversEnsureSaveFlushReleaseAndCleansMarker() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+
+        PlayerStateSelftestResult result = service.selftest(PLAYER_ID, 5000L);
+
+        assertTrue(result.isSuccess());
+        assertEquals(PlayerStateLoadState.READY, result.getEnsureState());
+        assertEquals(PlayerStateSaveResult.SUCCESS, result.getSaveResult());
+        assertTrue(result.isFlushSucceeded());
+        assertTrue(result.isPersisted());
+        assertTrue(result.isReleaseSucceeded());
+        assertTrue(result.isCleanupSucceeded());
+        assertEquals("LmCore", result.getPluginKey());
+        assertEquals("lmcore-selftest", result.getStateKey());
+        assertEquals(0, countSelftestRows(PLAYER_ID));
+        assertNull(readSessionId(PLAYER_ID));
+    }
+
+    @Test
+    public void selftestDoesNotReleaseBusinessHandles() throws Exception {
+        DefaultPlayerStateSyncService service = new DefaultPlayerStateSyncService(
+                fakePlugin("LmCore"),
+                databases,
+                new TestServerIdentity("server-a"),
+                redis,
+                json
+        );
+        PlayerStateHandle<Map<String, Integer>> handle = service.register(
+                fakePlugin("LmSkillView"),
+                new SkillLevelsStore(),
+                new PlayerStateSyncOptions("skill-upgrade-levels", false, true, 3000L)
+        );
+        assertEquals(PlayerStateLoadState.READY, handle.ensureLoaded(PLAYER_ID).get(5, TimeUnit.SECONDS));
+        Map<String, Integer> update = new HashMap<String, Integer>();
+        update.put("business", 7);
+        handle.setSnapshot(PLAYER_ID, update);
+
+        PlayerStateSelftestResult result = service.selftest(PLAYER_ID, 5000L);
+
+        assertTrue(result.isSuccess());
+        assertEquals(PlayerStateLoadState.READY, handle.loadState(PLAYER_ID));
+        assertTrue(handle.snapshot(PLAYER_ID).containsKey("business"));
+        assertNotNull(readSessionId(PLAYER_ID));
+        assertEquals(0, countSelftestRows(PLAYER_ID));
     }
 
     @Test
@@ -1541,6 +1595,26 @@ public class DefaultPlayerStateSyncServiceTest {
             statement.setString(2, skillId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next() ? resultSet.getInt(1) : -1;
+            }
+        }
+    }
+
+    private int countSelftestRows(UUID playerId) throws Exception {
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             Statement ensure = connection.createStatement()) {
+            ensure.execute("CREATE TABLE IF NOT EXISTS lmcore_player_state_selftest ("
+                    + "player_uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
+                    + "marker VARCHAR(96) NOT NULL,"
+                    + "state_value INT NOT NULL,"
+                    + "updated_at BIGINT NOT NULL"
+                    + ")");
+        }
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM lmcore_player_state_selftest WHERE player_uuid = ?")) {
+            statement.setString(1, playerId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getInt(1) : 0;
             }
         }
     }

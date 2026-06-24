@@ -183,8 +183,8 @@ player-state:
     # 请求认证复用 server.proxy-bridge.shared-secret；为空时屏障会自动禁用。
     enabled: true
     timeout-ms: 5000
-    # Bukkit 1.12.2 plugin message channel 最多 20 字符，保持 Waterfall 端一致。
-    channel: "LmCorePS"
+    # 1.13+ 要求命名空间格式；Bukkit 1.12.2 仍要求最多 20 字符。必须与 Waterfall/Lightfall 端一致。
+    channel: "lmcore:ps"
     fail-message: "&c角色数据正在保存，请稍后再试。"
 
 log-cleanup:

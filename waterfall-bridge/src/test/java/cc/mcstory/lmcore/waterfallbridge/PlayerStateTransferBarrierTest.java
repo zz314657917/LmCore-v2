@@ -65,6 +65,7 @@ public final class PlayerStateTransferBarrierTest {
         assertEquals("TIMEOUT", result.code());
         assertEquals("source did not respond", result.message());
         assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.length() <= 20);
+        assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.contains(":"));
     }
 
     @Test

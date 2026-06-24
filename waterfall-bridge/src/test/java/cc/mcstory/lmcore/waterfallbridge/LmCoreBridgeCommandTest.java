@@ -34,6 +34,13 @@ public final class LmCoreBridgeCommandTest {
     }
 
     @Test
+    public void parsesStatusCommand() {
+        LmCoreBridgeCommand.CommandRequest request = LmCoreBridgeCommand.parse(new String[]{"status"});
+
+        assertEquals(LmCoreBridgeCommand.Action.STATUS, request.action());
+    }
+
+    @Test
     public void parsesHelpForInvalidCommand() {
         LmCoreBridgeCommand.CommandRequest request = LmCoreBridgeCommand.parse(new String[]{"send"});
 

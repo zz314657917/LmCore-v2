@@ -17,11 +17,14 @@ public final class LmCoreCommand implements TabExecutor {
     public LmCoreCommand(LmCoreCommandContext context) {
         this.context = context;
         register(new StatusCommand(context));
+        register(new RedisCommand(context));
         register(new DepsCommand(context));
         register(new ReloadCommand(context));
         register(new CleanLogsCommand(context));
         register(new PlayerStateCommand(context));
+        register(new ChatCommand(context));
         register(new ItemCommand(context));
+        register(new EconomyCommand(context));
         register(new RuntimeCommand(context));
         register(new DatabaseTestCommand(context));
         register(new AiTestCommand(context));
@@ -74,12 +77,18 @@ public final class LmCoreCommand implements TabExecutor {
     private void sendHelp(CommandSender sender) {
         context.messages().send(sender, "&bLmCore &7命令:");
         context.messages().send(sender, "&7/lmcore status &f- 查看核心状态");
+        context.messages().send(sender, "&7/lmcore redis selftest [topic] &f- 测试 Redis 发布/订阅链路");
         context.messages().send(sender, "&7/lmcore deps &f- 查看依赖诊断");
         context.messages().send(sender, "&7/lmcore reload &f- 重载配置");
         context.messages().send(sender, "&7/lmcore cleanlogs &f- 立即清理过期日志");
         context.messages().send(sender, "&7/lmcore playerstate status <玩家|UUID> &f- 查看玩家状态诊断");
+        context.messages().send(sender, "&7/lmcore chat selftest <玩家> [message...] &f- 测试 Bukkit 聊天 fallback");
+        context.messages().send(sender, "&7/lmcore chat playerchat-selftest <玩家> [message...] &f- 测试 PlayerChat 反射事件");
+        context.messages().send(sender, "&7/lmcore item selftest <玩家> [material] &f- 测试 Bukkit 物品构建兼容性");
         context.messages().send(sender, "&7/lmcore item give <玩家> <mm-|ni-表达式> &f- 发放外部物品库物品");
+        context.messages().send(sender, "&7/lmcore economy selftest <玩家> [currency...] &f- 只读测试经济适配");
         context.messages().send(sender, "&7/lmcore runtime eval <玩家> <表达式> &f- 只读计算 runtime 表达式");
+        context.messages().send(sender, "&7/lmcore runtime selftest <玩家> &f- 测试 runtime 服务链路");
         context.messages().send(sender, "&7/lmcore playerstate transfers <玩家|UUID> [数量] &f- 查看玩家 transfer intent");
         context.messages().send(sender, "&7/lmcore playerstate reaper run &f- 手动标记过期 transfer intent");
         context.messages().send(sender, "&7/lmcore testdb [profile] &f- 测试默认库或指定库");

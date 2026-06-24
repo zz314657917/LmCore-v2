@@ -1,5 +1,5 @@
-# LmCore Waterfall 桥接配置
-# 作用：让后端 Bukkit/Spigot/Paper 服务器在无玩家在线时，也能从 Waterfall 获取自己的子服名。
+# LmCore 代理端桥接配置
+# 作用：让后端 Bukkit/Spigot/Paper 服务器在无玩家在线时，也能从 Waterfall/Lightfall/Bungee 兼容代理获取自己的子服名。
 
 listener:
   # 建议只监听内网或本机，不要暴露到公网。
@@ -13,13 +13,13 @@ listener:
 matcher:
   # 当多个子服端口不同但主机名无法匹配时，是否允许“唯一端口”直接判定。
   allow-unique-port-fallback: true
-  # 是否把 Waterfall servers 节点里的主机名解析成 IP 再做匹配。
+  # 是否把代理端 servers 节点里的主机名解析成 IP 再做匹配。
   resolve-hostnames: true
 
 server-groups:
   # 没有显式配置分组的子服会回退到该值；留空则回退到子服名。
   default: ""
-  # 按业务分组列出 Waterfall config.yml 里的 servers 节点名。
+  # 按业务分组列出代理端 config.yml 里的 servers 节点名。
   # 示例：
   # groups:
   #   survival:
@@ -36,6 +36,6 @@ player-state-transfer-barrier:
   # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。
   enabled: true
   timeout-ms: 5000
-  # Bukkit 1.12.2 plugin message channel 最多 20 字符；后端 LmCore 配置必须保持一致。
-  channel: "LmCorePS"
+  # 1.13+ 要求命名空间格式；Bukkit 1.12.2 仍要求最多 20 字符。后端 LmCore 配置必须保持一致。
+  channel: "lmcore:ps"
   fail-message: "角色数据正在保存，请稍后再试。"

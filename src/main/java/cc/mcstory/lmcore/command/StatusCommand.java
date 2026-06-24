@@ -2,6 +2,7 @@ package cc.mcstory.lmcore.command;
 
 import cc.mcstory.lmcore.internal.DatabaseStatusFormatter;
 import cc.mcstory.lmcore.internal.LmCoreStatusFormatter;
+import cc.mcstory.lmcore.internal.compat.RuntimeCompatibilityStatus;
 import org.bukkit.command.CommandSender;
 
 import java.util.ArrayList;
@@ -86,9 +87,12 @@ final class StatusCommand implements LmCoreSubCommand {
                 "占位符解析能力是否可用",
                 Arrays.asList("详细状态: " + context.placeholders().statusMessage())));
         sections.add(LmCoreStatusFormatter.section(
-                "兼容层",
-                "当前 Bukkit 版本与兼容模式",
-                Arrays.asList("详细状态: " + context.compat().statusMessage())));
+                "运行兼容",
+                "Java 运行时、插件字节码目标、Bukkit 模式与桥接就绪状态",
+                RuntimeCompatibilityStatus.lines(
+                        context.compat(),
+                        context.serverIdentity().statusMessage(),
+                        context.playerDirectory().statusMessage())));
         sections.add(LmCoreStatusFormatter.section(
                 "日志清理",
                 "服务端 logs 目录过期日志自动清理",

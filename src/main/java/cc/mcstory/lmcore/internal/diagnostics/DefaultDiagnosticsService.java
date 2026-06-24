@@ -19,6 +19,7 @@ import cc.mcstory.lmcore.api.RewardService;
 import cc.mcstory.lmcore.api.RuleService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
 import cc.mcstory.lmcore.internal.DatabaseStatusFormatter;
+import cc.mcstory.lmcore.internal.compat.RuntimeCompatibilityStatus;
 import com.google.gson.Gson;
 import com.zaxxer.hikari.HikariDataSource;
 import org.bukkit.Bukkit;
@@ -94,6 +95,10 @@ public final class DefaultDiagnosticsService implements DiagnosticsService {
         lines.add("LmCore: " + plugin.getDescription().getVersion());
         lines.add("Bukkit: " + Bukkit.getName() + " " + Bukkit.getVersion());
         lines.add("Java: " + System.getProperty("java.version"));
+        lines.add("Runtime compatibility: " + RuntimeCompatibilityStatus.summary(
+                compat,
+                serverIdentity.statusMessage(),
+                playerDirectory.statusMessage()));
         lines.add("Server: " + serverIdentity.serverId() + " [" + serverIdentity.serverGroup() + "] (" + serverIdentity.serverDisplayName() + ")");
         lines.add("Server identity: " + serverIdentity.statusMessage());
         lines.add("Player directory: " + playerDirectory.statusMessage());

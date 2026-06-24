@@ -11,7 +11,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 final class PlayerStateTransferMessages {
-    static final String DEFAULT_CHANNEL = "LmCorePS";
+    static final String DEFAULT_CHANNEL = "lmcore:ps";
     static final int MAGIC = 0x4C4D5053;
     static final byte VERSION = 2;
     static final String OP_PREPARE_TRANSFER = "prepare-transfer";

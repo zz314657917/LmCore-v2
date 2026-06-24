@@ -190,8 +190,8 @@ public final class ProxyBridgeConfig {
                 + "  # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。" + separator
                 + "  enabled: true" + separator
                 + "  timeout-ms: 5000" + separator
-                + "  # Bukkit 1.12.2 plugin message channel 最多 20 字符；后端 LmCore 配置必须保持一致。" + separator
-                + "  channel: \"LmCorePS\"" + separator
+                + "  # 1.13+ 要求命名空间格式；Bukkit 1.12.2 仍要求最多 20 字符。后端 LmCore 配置必须保持一致。" + separator
+                + "  channel: \"lmcore:ps\"" + separator
                 + "  fail-message: \"角色数据正在保存，请稍后再试。\"" + separator;
         Files.write(target.toPath(), block.getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
     }

@@ -29,7 +29,7 @@ public final class CoreItemBuilder {
 
     public CoreItemBuilder(ItemStack itemStack) {
         this.itemStack = itemStack == null ? new ItemStack(Material.STONE) : itemStack.clone();
-        this.itemMeta = this.itemStack.getItemMeta();
+        this.itemMeta = readItemMeta(this.itemStack);
     }
 
     public CoreItemBuilder name(String name) {
@@ -115,5 +115,15 @@ public final class CoreItemBuilder {
 
     private String color(String text) {
         return ChatColor.translateAlternateColorCodes('&', text == null ? "" : text);
+    }
+
+    private ItemMeta readItemMeta(ItemStack itemStack) {
+        try {
+            return itemStack.getItemMeta();
+        } catch (RuntimeException exception) {
+            return null;
+        } catch (LinkageError error) {
+            return null;
+        }
     }
 }
