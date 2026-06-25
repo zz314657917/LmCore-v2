@@ -331,6 +331,16 @@ powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps
 - 如果多个后端服共用同一端口，且主机名/IP 也无法区分，桥接会返回 `AMBIGUOUS`
 - bridge secret 不能为空，且必须至少 32 个 UTF-8 字节；代理端配置无效时会 fail-closed，不会绑定监听端口
 - 桥接监听地址不应暴露到公网；如果确需跨主机访问，必须配合主机防火墙、容器网络边界和密钥轮换策略
+- `/lmcorebridge` 不绕过代理端 restricted server 访问控制；玩家自助转服同时需要 `lmcorebridge.command.send.self`、Bungee `ServerInfo.canAccess(player)` 通过，以及 `lmcorebridge.server.<serverName>`。传送其他玩家需要执行者具备 `lmcorebridge.command.send.other` 和目标服授权，且被传送玩家自己的 `ServerInfo.canAccess(player)` 必须通过。服务器列表只显示玩家可访问且有 `lmcorebridge.server.<serverName>` 的节点。
+
+### 代理命令权限
+
+- `lmcorebridge.command.list`：允许查看可访问服务器列表
+- `lmcorebridge.command.status`：允许查看 bridge 状态
+- `lmcorebridge.command.send.self`：允许玩家把自己发送到可访问服务器
+- `lmcorebridge.command.send.other`：允许发送其他在线玩家到目标服务器
+- `lmcorebridge.command.admin`：代理命令管理员权限；不绕过目标玩家的 `ServerInfo.canAccess(...)`
+- `lmcorebridge.server.<serverName>`：允许玩家通过 LmCoreBridge 访问指定服务器
 
 ## 管理命令
 

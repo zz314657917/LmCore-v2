@@ -62,6 +62,11 @@ public final class PlayerStateTransferBarrier implements Listener {
 
         Server sourceConnection = player.getServer();
         ServerInfo source = sourceConnection.getInfo();
+        if (!canAccessTarget(player, target)) {
+            event.setCancelled(true);
+            failTransfer(player, "player does not have access to target server " + target.getName());
+            return;
+        }
         if (!shouldIntercept(player.getUniqueId(), source.getName(), target.getName())) {
             return;
         }
@@ -188,8 +193,12 @@ public final class PlayerStateTransferBarrier implements Listener {
         }
     }
 
-    private void reconnectAfterRelease(ProxiedPlayer player, ServerInfo target) {
+    void reconnectAfterRelease(ProxiedPlayer player, ServerInfo target) {
         if (player == null || target == null || !player.isConnected()) {
+            return;
+        }
+        if (!canAccessTarget(player, target)) {
+            failTransfer(player, "player does not have access to target server " + target.getName());
             return;
         }
         markBypass(player.getUniqueId(), target.getName());
@@ -197,9 +206,15 @@ public final class PlayerStateTransferBarrier implements Listener {
             player.connect(target, ServerConnectEvent.Reason.PLUGIN_MESSAGE);
         } catch (Exception exception) {
             bypassTargets.remove(player.getUniqueId(), target.getName());
-            plugin.getLogger().log(Level.WARNING, "LmCoreWaterfallBridge failed to reconnect player after state release.", exception);
+            if (plugin != null) {
+                plugin.getLogger().log(Level.WARNING, "LmCoreWaterfallBridge failed to reconnect player after state release.", exception);
+            }
             failTransfer(player, safeMessage(exception));
         }
+    }
+
+    boolean canAccessTarget(ProxiedPlayer player, ServerInfo target) {
+        return player != null && target != null && target.canAccess(player);
     }
 
     private void failTransfer(ProxiedPlayer player, String detail) {
@@ -207,7 +222,7 @@ public final class PlayerStateTransferBarrier implements Listener {
             return;
         }
         player.sendMessage(ChatColor.translateAlternateColorCodes('&', config.getTransferBarrierFailMessage()));
-        if (!isBlank(detail)) {
+        if (plugin != null && !isBlank(detail)) {
             plugin.getLogger().warning("LmCoreWaterfallBridge blocked transfer for " + player.getName() + ": " + detail);
         }
     }

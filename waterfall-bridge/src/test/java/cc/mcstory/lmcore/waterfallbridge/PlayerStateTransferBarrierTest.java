@@ -1,6 +1,7 @@
 package cc.mcstory.lmcore.waterfallbridge;
 
 import net.md_5.bungee.api.config.ServerInfo;
+import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import org.junit.Test;
 
@@ -12,6 +13,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -137,6 +139,37 @@ public final class PlayerStateTransferBarrierTest {
         assertTrue("signed token should be present", input.readUTF().length() > 0);
     }
 
+    @Test
+    public void reconnectAfterReleaseRequiresTargetAccess() {
+        PlayerStateTransferBarrier barrier = new PlayerStateTransferBarrier(null, config());
+        UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000123");
+        AtomicInteger connectCount = new AtomicInteger();
+        try {
+            barrier.reconnectAfterRelease(fakePlayer(playerId, connectCount), fakeServerInfo("admin", false));
+
+            assertEquals(0, connectCount.get());
+            assertTrue(barrier.shouldIntercept(playerId, "survival-1", "admin"));
+        } finally {
+            barrier.shutdown();
+        }
+    }
+
+    @Test
+    public void reconnectAfterReleaseMarksBypassWhenTargetAccessIsAllowed() {
+        PlayerStateTransferBarrier barrier = new PlayerStateTransferBarrier(null, config());
+        UUID playerId = UUID.fromString("00000000-0000-0000-0000-000000000123");
+        AtomicInteger connectCount = new AtomicInteger();
+        try {
+            barrier.reconnectAfterRelease(fakePlayer(playerId, connectCount), fakeServerInfo("survival-2", true));
+
+            assertEquals(1, connectCount.get());
+            assertFalse(barrier.shouldIntercept(playerId, "survival-1", "survival-2"));
+            assertTrue(barrier.shouldIntercept(playerId, "survival-1", "survival-2"));
+        } finally {
+            barrier.shutdown();
+        }
+    }
+
     private ProxyBridgeConfig config() {
         return new ProxyBridgeConfig(
                 "127.0.0.1",
@@ -183,4 +216,77 @@ public final class PlayerStateTransferBarrierTest {
         );
     }
 
+    private ServerInfo fakeServerInfo(final String name, final boolean canAccess) {
+        return (ServerInfo) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{ServerInfo.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        if ("getName".equals(method.getName())) {
+                            return name;
+                        }
+                        if ("canAccess".equals(method.getName())) {
+                            return canAccess;
+                        }
+                        if ("isRestricted".equals(method.getName())) {
+                            return !canAccess;
+                        }
+                        return defaultValue(method.getReturnType());
+                    }
+                }
+        );
+    }
+
+    private ProxiedPlayer fakePlayer(final UUID playerId, final AtomicInteger connectCount) {
+        return (ProxiedPlayer) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{ProxiedPlayer.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        String methodName = method.getName();
+                        if ("getUniqueId".equals(methodName)) {
+                            return playerId;
+                        }
+                        if ("getName".equals(methodName)) {
+                            return "Steve";
+                        }
+                        if ("isConnected".equals(methodName)) {
+                            return true;
+                        }
+                        if ("connect".equals(methodName)) {
+                            connectCount.incrementAndGet();
+                            return null;
+                        }
+                        if ("sendMessage".equals(methodName)) {
+                            return null;
+                        }
+                        return defaultValue(method.getReturnType());
+                    }
+                }
+        );
+    }
+
+    private Object defaultValue(Class<?> returnType) {
+        if (returnType == boolean.class) {
+            return false;
+        }
+        if (returnType == int.class) {
+            return 0;
+        }
+        if (returnType == long.class) {
+            return 0L;
+        }
+        if (returnType == byte.class) {
+            return (byte) 0;
+        }
+        if (returnType == void.class) {
+            return null;
+        }
+        if (returnType == String.class) {
+            return "";
+        }
+        return null;
+    }
 }

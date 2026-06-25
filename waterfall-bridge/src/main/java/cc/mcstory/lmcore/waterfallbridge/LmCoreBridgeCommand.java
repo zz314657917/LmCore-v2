@@ -7,13 +7,19 @@ import net.md_5.bungee.api.plugin.Command;
 import net.md_5.bungee.api.CommandSender;
 import net.md_5.bungee.api.event.ServerConnectEvent;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 
 public final class LmCoreBridgeCommand extends Command {
     static final String NAME = "lmcorebridge";
     static final String ALIAS = "lmcb";
+    static final String LIST_PERMISSION = "lmcorebridge.command.list";
+    static final String STATUS_PERMISSION = "lmcorebridge.command.status";
+    static final String SEND_SELF_PERMISSION = "lmcorebridge.command.send.self";
+    static final String SEND_OTHER_PERMISSION = "lmcorebridge.command.send.other";
     static final String ADMIN_PERMISSION = "lmcorebridge.command.admin";
+    static final String SERVER_PERMISSION_PREFIX = "lmcorebridge.server.";
 
     private final LmCoreWaterfallBridgePlugin plugin;
 
@@ -67,15 +73,33 @@ public final class LmCoreBridgeCommand extends Command {
     }
 
     private void listServers(CommandSender sender) {
+        if (!hasCommandPermission(sender, LIST_PERMISSION)) {
+            sendMissingPermission(sender, LIST_PERMISSION);
+            return;
+        }
         Map<String, ServerInfo> servers = plugin.getProxy().getServers();
         if (servers.isEmpty()) {
             send(sender, "&cNo backend servers are registered.");
             return;
         }
-        send(sender, "&aServers: &f" + String.join(", ", new TreeSet<String>(servers.keySet())));
+        TreeSet<String> visible = new TreeSet<String>();
+        for (ServerInfo server : servers.values()) {
+            if (canAccessServer(sender, server)) {
+                visible.add(server.getName());
+            }
+        }
+        if (visible.isEmpty()) {
+            send(sender, "&cNo backend servers are visible.");
+            return;
+        }
+        send(sender, "&aServers: &f" + String.join(", ", visible));
     }
 
     private void sendStatus(CommandSender sender) {
+        if (!hasCommandPermission(sender, STATUS_PERMISSION)) {
+            sendMissingPermission(sender, STATUS_PERMISSION);
+            return;
+        }
         Map<String, ServerInfo> servers = plugin.getProxy().getServers();
         send(sender, "&aLmCoreWaterfallBridge status");
         send(sender, "&7Proxy: &f" + plugin.getProxyRuntimeIdentity().toDiagnosticLine());
@@ -87,12 +111,16 @@ public final class LmCoreBridgeCommand extends Command {
             send(sender, "&cConsole usage: /lmcorebridge send <player> <server>");
             return;
         }
+        if (!hasCommandPermission(sender, SEND_SELF_PERMISSION)) {
+            sendMissingPermission(sender, SEND_SELF_PERMISSION);
+            return;
+        }
         connect(sender, (ProxiedPlayer) sender, targetServer);
     }
 
     private void sendPlayer(CommandSender sender, String playerName, String targetServer) {
-        if (!isConsole(sender) && !sender.hasPermission(ADMIN_PERMISSION)) {
-            send(sender, "&cMissing permission: " + ADMIN_PERMISSION);
+        if (!hasCommandPermission(sender, SEND_OTHER_PERMISSION)) {
+            sendMissingPermission(sender, SEND_OTHER_PERMISSION);
             return;
         }
         ProxiedPlayer player = plugin.getProxy().getPlayer(playerName);
@@ -109,6 +137,10 @@ public final class LmCoreBridgeCommand extends Command {
             send(sender, "&cUnknown server: " + targetServer);
             return;
         }
+        if (!canConnectPlayer(sender, player, target)) {
+            send(sender, "&cPlayer does not have access to this server.");
+            return;
+        }
         if (player.getServer() != null
                 && player.getServer().getInfo() != null
                 && target.getName().equalsIgnoreCase(player.getServer().getInfo().getName())) {
@@ -120,14 +152,74 @@ public final class LmCoreBridgeCommand extends Command {
     }
 
     private void sendHelp(CommandSender sender) {
-        send(sender, "&e/lmcorebridge servers");
-        send(sender, "&e/lmcorebridge status");
-        send(sender, "&e/lmcorebridge send <server>");
-        send(sender, "&e/lmcorebridge send <player> <server>");
+        if (hasCommandPermission(sender, LIST_PERMISSION)) {
+            send(sender, "&e/lmcorebridge servers");
+        }
+        if (hasCommandPermission(sender, STATUS_PERMISSION)) {
+            send(sender, "&e/lmcorebridge status");
+        }
+        if (hasCommandPermission(sender, SEND_SELF_PERMISSION)) {
+            send(sender, "&e/lmcorebridge send <server>");
+        }
+        if (hasCommandPermission(sender, SEND_OTHER_PERMISSION)) {
+            send(sender, "&e/lmcorebridge send <player> <server>");
+        }
     }
 
-    private boolean isConsole(CommandSender sender) {
+    static boolean hasCommandPermission(CommandSender sender, String permission) {
+        if (sender == null) {
+            return false;
+        }
+        return !(sender instanceof ProxiedPlayer)
+                || sender.hasPermission(permission)
+                || sender.hasPermission(ADMIN_PERMISSION);
+    }
+
+    static boolean canConnectPlayer(CommandSender sender, ProxiedPlayer player, ServerInfo target) {
+        if (sender == null || player == null || target == null) {
+            return false;
+        }
+        if (!target.canAccess(player)) {
+            return false;
+        }
+        return isConsoleSender(sender)
+                || sender.hasPermission(ADMIN_PERMISSION)
+                || hasServerPermission(sender, target);
+    }
+
+    static boolean canAccessServer(CommandSender sender, ServerInfo target) {
+        if (sender == null || target == null) {
+            return false;
+        }
+        if (!isConsoleSender(sender) && !target.canAccess(sender)) {
+            return false;
+        }
+        return hasServerPermission(sender, target);
+    }
+
+    private static boolean hasServerPermission(CommandSender sender, ServerInfo target) {
+        if (sender == null || target == null) {
+            return false;
+        }
+        return isConsoleSender(sender)
+                || sender.hasPermission(ADMIN_PERMISSION)
+                || hasExactOrLowercasePermission(sender, SERVER_PERMISSION_PREFIX + target.getName());
+    }
+
+    private static boolean hasExactOrLowercasePermission(CommandSender sender, String permission) {
+        if (sender.hasPermission(permission)) {
+            return true;
+        }
+        String lower = permission.toLowerCase(Locale.ROOT);
+        return !lower.equals(permission) && sender.hasPermission(lower);
+    }
+
+    private static boolean isConsoleSender(CommandSender sender) {
         return !(sender instanceof ProxiedPlayer);
+    }
+
+    private void sendMissingPermission(CommandSender sender, String permission) {
+        send(sender, "&cMissing permission: " + permission);
     }
 
     private void send(CommandSender sender, String message) {
