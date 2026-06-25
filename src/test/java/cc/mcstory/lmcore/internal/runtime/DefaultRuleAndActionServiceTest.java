@@ -134,9 +134,71 @@ public final class DefaultRuleAndActionServiceTest {
         ActionResult result = actions.execute(context, request);
 
         assertFalse(result.isSuccess());
-        assertTrue(result.getMessage().contains("amount must be positive"));
+        assertTrue(result.getMessage().contains("invalid amount"));
         assertEquals(100.0D, economy.balance, 0.001D);
         assertEquals(0, economy.withdrawCalls);
+    }
+
+    @Test
+    public void validateRejectsNonFiniteAndOutOfRangeEconomyAmounts() {
+        String[] invalidAmounts = new String[]{
+                "NaN",
+                "Infinity",
+                "+Infinity",
+                "-Infinity",
+                "-0.0",
+                "1.0E309",
+                "1000000000000.01"
+        };
+        for (String invalidAmount : invalidAmounts) {
+            MutableEconomy economy = new MutableEconomy(1000000000000000.0D);
+            DefaultActionService actions = new DefaultActionService(
+                    expressionService(economy),
+                    economy,
+                    new NoopItems(),
+                    true
+            );
+            ExpressionContext context = ExpressionContext.builder().playerId(PLAYER_ID).build();
+            ActionRequest request = ActionRequest.of(
+                    "unit-test",
+                    "buy",
+                    "trace-invalid-" + invalidAmount,
+                    Collections.singletonList(ActionStep.withdraw(CurrencyRef.vault(), invalidAmount))
+            );
+
+            ActionResult result = actions.validate(context, request);
+
+            assertFalse("amount should be rejected: " + invalidAmount, result.isSuccess());
+            assertTrue("message should explain invalid amount: " + invalidAmount,
+                    result.getMessage().contains("invalid amount"));
+            assertEquals("has should not be called for rejected amount: " + invalidAmount, 0, economy.hasCalls);
+            assertEquals(0, economy.withdrawCalls);
+            assertEquals(0, economy.depositCalls);
+        }
+    }
+
+    @Test
+    public void scientificNotationWithinLimitIsAccepted() {
+        MutableEconomy economy = new MutableEconomy(150.0D);
+        DefaultActionService actions = new DefaultActionService(
+                expressionService(economy),
+                economy,
+                new NoopItems(),
+                true
+        );
+        ExpressionContext context = ExpressionContext.builder().playerId(PLAYER_ID).build();
+        ActionRequest request = ActionRequest.of(
+                "unit-test",
+                "buy",
+                "trace-scientific",
+                Collections.singletonList(ActionStep.withdraw(CurrencyRef.vault(), "1e2"))
+        );
+
+        ActionResult result = actions.execute(context, request);
+
+        assertTrue(result.isSuccess());
+        assertEquals(50.0D, economy.balance, 0.001D);
+        assertEquals(1, economy.withdrawCalls);
     }
 
     @Test
@@ -310,6 +372,7 @@ public final class DefaultRuleAndActionServiceTest {
 
     private static final class MutableEconomy implements EconomyService {
         private double balance;
+        private int hasCalls;
         private int withdrawCalls;
         private int depositCalls;
 
@@ -339,11 +402,13 @@ public final class DefaultRuleAndActionServiceTest {
 
         @Override
         public boolean has(OfflinePlayer player, CurrencyRef currency, double amount) {
+            hasCalls++;
             return balance >= amount;
         }
 
         @Override
         public boolean has(UUID playerId, CurrencyRef currency, double amount) {
+            hasCalls++;
             return balance >= amount;
         }
 

@@ -13,6 +13,7 @@ import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.ItemGiveResult;
 import cc.mcstory.lmcore.api.ItemResolveResult;
 import cc.mcstory.lmcore.api.ItemService;
+import cc.mcstory.lmcore.internal.economy.EconomyAmounts;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
@@ -150,9 +151,6 @@ public final class DefaultActionService implements ActionService {
         } catch (IllegalArgumentException exception) {
             return ActionStepResult.failure(step.originalInput(), exception.getMessage());
         }
-        if (amount <= 0.0D) {
-            return ActionStepResult.failure(step.originalInput(), "amount must be positive");
-        }
         if (step.getType() == ActionStep.Type.ECONOMY_WITHDRAW) {
             boolean has = context.getPlayer() != null
                     ? economy.has(context.getPlayer(), step.getCurrency(), amount)
@@ -180,9 +178,6 @@ public final class DefaultActionService implements ActionService {
             amount = parseAmount(amountResult.getValue());
         } catch (IllegalArgumentException exception) {
             return ActionStepResult.failure(step.originalInput(), exception.getMessage());
-        }
-        if (amount <= 0.0D) {
-            return ActionStepResult.failure(step.originalInput(), "amount must be positive");
         }
         if (step.getType() == ActionStep.Type.ECONOMY_WITHDRAW) {
             boolean has = context.getPlayer() != null
@@ -248,9 +243,9 @@ public final class DefaultActionService implements ActionService {
 
     private double parseAmount(String value) {
         try {
-            return Double.parseDouble(value);
-        } catch (NumberFormatException exception) {
-            throw new IllegalArgumentException("amount is not numeric: " + value);
+            return EconomyAmounts.parsePositive(value);
+        } catch (IllegalArgumentException exception) {
+            throw exception;
         }
     }
 

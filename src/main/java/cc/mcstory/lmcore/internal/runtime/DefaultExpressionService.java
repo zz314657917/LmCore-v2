@@ -7,6 +7,7 @@ import cc.mcstory.lmcore.api.ExpressionResult;
 import cc.mcstory.lmcore.api.ExpressionService;
 import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.ValueProvider;
+import cc.mcstory.lmcore.internal.economy.EconomyAmounts;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
@@ -386,7 +387,7 @@ public final class DefaultExpressionService implements ExpressionService {
                 if (!amountResult.isSuccess()) {
                     return amountResult;
                 }
-                double amount = parseDouble(amountResult.getValue(), "amount");
+                double amount = EconomyAmounts.parsePositive(amountResult.getValue());
                 if (economy == null || !economy.isAvailable(currency)) {
                     return ExpressionResult.failure("has:" + rawInput, "currency is not available: " + currency.key());
                 }

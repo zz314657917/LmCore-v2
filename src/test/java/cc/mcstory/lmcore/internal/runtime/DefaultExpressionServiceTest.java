@@ -87,6 +87,20 @@ public final class DefaultExpressionServiceTest {
         assertEquals("false", lacks.getValue());
     }
 
+    @Test
+    public void hasExpressionRejectsInvalidEconomyAmountBeforeServiceCall() {
+        RecordingEconomy economy = new RecordingEconomy();
+        economy.balance = Double.POSITIVE_INFINITY;
+        DefaultExpressionService service = expressionService(economy);
+        ExpressionContext context = ExpressionContext.builder().playerId(PLAYER_ID).build();
+
+        ExpressionResult result = service.evaluate(context, "{has:vault:NaN}");
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getMessage().contains("invalid amount"));
+        assertEquals(0, economy.hasCalls);
+    }
+
     private DefaultExpressionService expressionService(EconomyService economy) {
         DefaultExpressionService service = new DefaultExpressionService(economy, new NoopPlaceholders(), new Random(1L));
         service.configure(true, 8, 4096);
@@ -118,6 +132,7 @@ public final class DefaultExpressionServiceTest {
     private static final class RecordingEconomy implements EconomyService {
         private double balance;
         private String lastCurrencyKey;
+        private int hasCalls;
 
         @Override
         public boolean isAvailable(CurrencyRef currency) {
@@ -142,11 +157,13 @@ public final class DefaultExpressionServiceTest {
 
         @Override
         public boolean has(OfflinePlayer player, CurrencyRef currency, double amount) {
+            hasCalls++;
             return balance >= amount;
         }
 
         @Override
         public boolean has(UUID playerId, CurrencyRef currency, double amount) {
+            hasCalls++;
             lastCurrencyKey = currency.key();
             return balance >= amount;
         }

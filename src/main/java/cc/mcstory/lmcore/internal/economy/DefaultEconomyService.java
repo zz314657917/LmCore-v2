@@ -115,12 +115,12 @@ public final class DefaultEconomyService implements EconomyService {
 
     @Override
     public boolean has(OfflinePlayer player, CurrencyRef currency, double amount) {
-        return amount <= 0.0D || getBalance(player, currency) >= amount;
+        return EconomyAmounts.isPositive(amount) && getBalance(player, currency) >= amount;
     }
 
     @Override
     public boolean has(UUID playerId, CurrencyRef currency, double amount) {
-        return amount <= 0.0D || getBalance(playerId, currency) >= amount;
+        return EconomyAmounts.isPositive(amount) && getBalance(playerId, currency) >= amount;
     }
 
     @Override
@@ -156,6 +156,9 @@ public final class DefaultEconomyService implements EconomyService {
     @Override
     public String format(CurrencyRef currency, double amount) {
         CurrencyRef resolved = resolve(currency);
+        if (!EconomyAmounts.isSettable(amount)) {
+            return "invalid";
+        }
         if (CurrencyRef.VAULT.equals(resolved.getProvider())) {
             Object economy = getVaultEconomy();
             if (economy != null) {
@@ -185,7 +188,7 @@ public final class DefaultEconomyService implements EconomyService {
         if (player == null || player.getUniqueId() == null) {
             return failure(resolved, "player is null", 0.0D, 0.0D);
         }
-        if (amount < 0.0D || (operation != Operation.SET && amount == 0.0D)) {
+        if (!validAmount(amount, operation)) {
             return failure(resolved, "invalid amount", getBalance(player, resolved), getBalance(player, resolved));
         }
         double before = getBalance(player, resolved);
@@ -417,7 +420,7 @@ public final class DefaultEconomyService implements EconomyService {
     }
 
     private boolean isWhole(double amount) {
-        return Math.rint(amount) == amount;
+        return EconomyAmounts.isWhole(amount);
     }
 
     private boolean isWholeInt(double amount) {
@@ -426,6 +429,10 @@ public final class DefaultEconomyService implements EconomyService {
 
     private boolean isWholeLong(double amount) {
         return isWhole(amount) && amount <= Long.MAX_VALUE;
+    }
+
+    private boolean validAmount(double amount, Operation operation) {
+        return operation == Operation.SET ? EconomyAmounts.isSettable(amount) : EconomyAmounts.isPositive(amount);
     }
 
     private boolean isAssignable(Class<?> param, Object value) {
