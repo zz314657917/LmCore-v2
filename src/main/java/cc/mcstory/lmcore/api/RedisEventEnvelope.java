@@ -1,6 +1,7 @@
 package cc.mcstory.lmcore.api;
 
 public final class RedisEventEnvelope {
+    private int protocolVersion = 1;
     private String eventId;
     private String topic;
     private String originServerId;
@@ -8,6 +9,7 @@ public final class RedisEventEnvelope {
     private String targetPlayerId;
     private long occurredAt;
     private String payloadJson;
+    private String signature;
 
     public RedisEventEnvelope() {
     }
@@ -15,6 +17,12 @@ public final class RedisEventEnvelope {
     public RedisEventEnvelope(String eventId, String topic, String originServerId,
                               String targetServerId, String targetPlayerId,
                               long occurredAt, String payloadJson) {
+        this(eventId, topic, originServerId, targetServerId, targetPlayerId, occurredAt, payloadJson, null);
+    }
+
+    public RedisEventEnvelope(String eventId, String topic, String originServerId,
+                              String targetServerId, String targetPlayerId,
+                              long occurredAt, String payloadJson, String signature) {
         this.eventId = eventId;
         this.topic = topic;
         this.originServerId = originServerId;
@@ -22,10 +30,15 @@ public final class RedisEventEnvelope {
         this.targetPlayerId = targetPlayerId;
         this.occurredAt = occurredAt;
         this.payloadJson = payloadJson;
+        this.signature = signature;
     }
 
     public String eventId() {
         return eventId;
+    }
+
+    public int protocolVersion() {
+        return protocolVersion;
     }
 
     public String topic() {
@@ -50,5 +63,9 @@ public final class RedisEventEnvelope {
 
     public String payloadJson() {
         return payloadJson;
+    }
+
+    public String signature() {
+        return signature;
     }
 }

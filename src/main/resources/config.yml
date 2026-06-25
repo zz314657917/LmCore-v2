@@ -165,6 +165,11 @@ redis:
   channel: "lmcore:events"
   connect-timeout-ms: 3000
   reconnect-delay-millis: 5000
+  # 可选：应用层 Redis 事件 HMAC 签名密钥。生产环境建议配置，至少 32 个 UTF-8 字节。
+  # 推荐使用 signing-secret-env 或 signing-secret-file；不要提交真实密钥。
+  signing-secret-env: "LMCORE_REDIS_EVENT_SECRET"
+  signing-secret-file: ""
+  signing-secret: ""
 
 player-state:
   # 新服等待旧服 flush/release 的最长时间，单位毫秒。
