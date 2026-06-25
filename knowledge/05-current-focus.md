@@ -28,7 +28,7 @@ last_verified: 2026-06-22
 - 首批可调用 `ExecutionService` 的下游为 `Lmshop`、`LMMasterLoot`、`LmVIP`、`LmBattlePass` 和 `LmQuestTracker`。当前 `LmVIP`、`LmBattlePass`、`LMMasterLoot` 已补 test-cell 运行态反馈证据；`Lmshop` 命令购买反馈已通过但真实 Germ 点击仍 `BLOCKED`；`LmQuestTracker` 只读路径无副作用已验证，真实 Chemdah 完成反馈缺 fixture 仍 `BLOCKED`。
 - `/lmcore reload` 不应在数据库 profile 配置未变化且旧状态可用时重建 Hikari 连接池；`DefaultDatabaseService` 现在按 `ProfileSettings` 等价比较复用旧 `ProfileState`。
 - PlayerState coordinator schema 初始化按数据库去重，不再按每个 `StateHandle` 重复执行；snapshot 仍是引用语义，业务插件应传不可变对象或防御性副本。
-- AI HTTP 错误日志和异常只保留截断后的响应摘要，不能把第三方完整 error body 回显给命令或业务日志。
+- AI HTTP 错误日志和异常只保留截断后的响应摘要，不能把第三方完整 error body 回显给命令或业务日志；同步 `chat(...)` 会拒绝 Bukkit 主线程调用，`chatAsync(...)` 使用 `LmCore-Ai-*` 有界线程池，AI 请求会限制消息数量、单条/总长度、temperature、max tokens 和最大响应字节数。
 - `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 `/lmcore runtime eval <玩家> {formula:100+20}` 纳入真实 test-cell 诊断 smoke；脚本会临时写入并恢复 `ops.json`，因此可稳定验证管理员诊断命令而不污染 cell 基线。
 - `LmCore` 已内建 `logs/` 目录日志清理：
   - 只处理服务端根目录 `logs/` 的直接子文件
@@ -37,6 +37,8 @@ last_verified: 2026-06-22
 - `LmCore` 已内建通用 Redis 事件层：
   - 单频道、单信封，topic 支持精确匹配和 `*` glob 通配订阅，例如 `player.*`
   - Redis I/O 在线程中处理，业务回调统一切回 Bukkit 主线程
+  - 可选启用应用层 HMAC 签名，生产优先使用 `redis.signing-secret-env` 或 `redis.signing-secret-file`；配置了弱密钥时 Redis runtime 会禁用
+  - 入站事件会校验协议版本、eventId、topic、timestamp、payload/message 大小、重复 eventId 和同步分发积压；精确 topic 使用索引分发，通配订阅只扫描 wildcard bucket
   - 下游插件只应自定义自己的 `topic + payloadJson`
   - `/lmcore redis selftest [topic]` 可作为运维诊断入口，验证 RedisEventService 的真实订阅/发布往返；该命令不承载业务 payload 语义
 - 现有 `config.yml` 在插件启动和 `/lmcore reload` 时会自动补齐缺失默认项，但不会覆盖用户已有值。

@@ -6,6 +6,16 @@ last_verified: 2026-06-22
 ---
 
 
+## 2026-06-25 19:10 +08:00 - Redis / AI 生产风险加固批次
+
+- 当前阶段：在 1.20.1 本体迁移收口后，处理生产环境中容易放大事故的安全与稳定性风险。
+- 本段重点：RedisEventService 不再只信任 Redis 发布者；AI 同步接口不再允许 Bukkit 主线程阻塞，并补请求/响应资源预算。
+- 已完成：`5960970 fix: harden redis event dispatch` 增加 Redis envelope 协议版本、可选 HMAC 签名、弱签名密钥禁用、消息/载荷/topic/eventId/timestamp 校验、重复 eventId 缓存、同步分发积压上限、精确 topic 索引和 reload/shutdown 等待旧 subscriber 退出；发布边界会补齐 eventId、规范化 topic 和当前 timestamp。`fe76d54 fix: guard ai sync calls and response size` 保留 `AiService` 公共接口，但同步 `chat(...)` 会拒绝 Bukkit 主线程调用，`chatAsync(...)` 改用 `LmCore-Ai-*` 有界线程池，并限制消息数量、单条/总长度、temperature、max tokens 和响应体字节数。
+- 验证记录：Redis 批次提交前 `mvn "-Dtest=DefaultRedisEventServiceTest,RedisEventEnvelopeTest,RedisTopicRoutingRulesTest,LmCoreCommandTest" test` 通过 42 tests；AI 批次提交前后 `mvn "-Dtest=DefaultRedisEventServiceTest,RedisEventEnvelopeTest,RedisTopicRoutingRulesTest,DefaultAiServiceTest,LmCoreCommandTest" test` 通过 51 tests；`git diff --check` 无 whitespace error，仅 Git 的 LF/CRLF warning。
+- 未覆盖：本轮按用户要求未跑真实服务器/test-cell/真实 Redis/真实 AI provider smoke；Redis 签名默认仍是可选以保持现有部署兼容，生产应配置强 secret、Redis ACL/TLS/网络隔离并轮换密钥；AI HTTPS/目标域名 allowlist 和连接池 HTTP client 仍是后续增强项。
+- 下一步：如要进入部署验证，先构建并部署到 1.20.1 dev 服，再用 `/lmcore status`、`/lmcore redis selftest <topic>` 和 `/lmcore testai <prompt>` 做人工 smoke；涉及生产 Redis signing 时先准备环境变量或只读密钥文件。
+
+
 ## 2026-06-22 17:25 +08:00 - 最终门禁刷新与 README 1.20.1 支持声明收口
 
 - 当前阶段：`LmCore-v2` 1.12.2 能力到 1.20.1 的本体迁移进入收口状态，README 已从“尽量保持向高版本兼容”改为“1.20.1 已验证运行矩阵”。
