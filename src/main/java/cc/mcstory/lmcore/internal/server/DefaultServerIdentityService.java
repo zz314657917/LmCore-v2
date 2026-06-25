@@ -19,10 +19,6 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 public final class DefaultServerIdentityService implements ServerIdentityService {
-    private static final int PROTOCOL_MAGIC = 0x4C4D4342;
-    private static final byte PROTOCOL_VERSION = 2;
-    private static final byte OP_RESOLVE_SERVER = 1;
-
     private final JavaPlugin plugin;
     private final SchedulerService scheduler;
 
@@ -203,25 +199,23 @@ public final class DefaultServerIdentityService implements ServerIdentityService
             socket.setSoTimeout(readTimeoutMs);
 
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            out.writeInt(PROTOCOL_MAGIC);
-            out.writeByte(PROTOCOL_VERSION);
-            out.writeByte(OP_RESOLVE_SERVER);
-            out.writeUTF(bridgeSecret);
-            out.writeInt(localServerPort);
-            out.writeUTF(localServerIp);
-            out.writeInt(candidates.size());
-            for (String candidate : candidates) {
-                out.writeUTF(candidate);
-            }
+            ProxyBridgeProtocol.writeResolveRequest(
+                    out,
+                    configuredServerId,
+                    bridgeSecret,
+                    localServerPort,
+                    localServerIp,
+                    candidates
+            );
             out.flush();
 
             DataInputStream in = new DataInputStream(socket.getInputStream());
             int magic = in.readInt();
-            if (magic != PROTOCOL_MAGIC) {
+            if (magic != ProxyBridgeProtocol.MAGIC) {
                 return BridgeResponse.failure("BAD_RESPONSE", "unexpected protocol magic");
             }
             byte version = in.readByte();
-            if (version != PROTOCOL_VERSION) {
+            if (version != ProxyBridgeProtocol.VERSION) {
                 return BridgeResponse.failure("BAD_RESPONSE", "unsupported protocol version " + version);
             }
             boolean success = in.readBoolean();

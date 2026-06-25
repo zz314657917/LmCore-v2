@@ -14,8 +14,9 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketException;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -33,13 +34,9 @@ import java.util.Set;
 import java.util.logging.Level;
 
 public final class ProxyIdentityBridgeServer {
-    private static final int PROTOCOL_MAGIC = 0x4C4D4342;
-    private static final byte PROTOCOL_VERSION = 2;
-    private static final byte OP_RESOLVE_SERVER = 1;
-    private static final byte OP_LIST_PLAYERS = 2;
-
     private final LmCoreWaterfallBridgePlugin plugin;
     private final ProxyBridgeConfig config;
+    private final ReplayNonceCache nonceCache = new ReplayNonceCache();
 
     private volatile boolean running;
     private volatile ServerSocket serverSocket;
@@ -146,25 +143,26 @@ public final class ProxyIdentityBridgeServer {
 
             limited.checkDeadline();
             int magic = in.readInt();
-            if (magic != PROTOCOL_MAGIC) {
+            if (magic != ProxyBridgeProtocol.MAGIC) {
                 writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unexpected protocol magic"));
                 return;
             }
             byte version = in.readByte();
-            if (version != PROTOCOL_VERSION) {
+            if (version != ProxyBridgeProtocol.VERSION) {
                 writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unsupported protocol version " + version));
                 return;
             }
             byte operation = in.readByte();
-            if (operation == OP_RESOLVE_SERVER) {
+            if (operation == ProxyBridgeProtocol.OP_RESOLVE_SERVER) {
                 BridgeRequest request = readRequest(in, limited);
                 BridgeResolution resolution = resolve(request);
                 writeResponse(out, resolution);
                 return;
             }
-            if (operation == OP_LIST_PLAYERS) {
-                String sharedSecret = trimToEmpty(readUtf(in, limited, "shared secret"));
-                writePlayersResponse(out, listPlayers(sharedSecret));
+            if (operation == ProxyBridgeProtocol.OP_LIST_PLAYERS) {
+                BridgeAuth auth = readAuth(in, limited);
+                String signature = trimToEmpty(readUtf(in, limited, "signature"));
+                writePlayersResponse(out, listPlayers(new BridgeAuth(auth.getServerId(), auth.getTimestamp(), auth.getNonce(), signature)));
                 return;
             }
             writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unsupported operation " + operation));
@@ -176,7 +174,7 @@ public final class ProxyIdentityBridgeServer {
     }
 
     private BridgeRequest readRequest(DataInputStream in, RequestInputStream limited) throws IOException {
-        String sharedSecret = trimToEmpty(readUtf(in, limited, "shared secret"));
+        BridgeAuth auth = readAuth(in, limited);
         int listenPort = in.readInt();
         String explicitHost = trimToEmpty(readUtf(in, limited, "explicit host"));
         int size = in.readInt();
@@ -190,7 +188,20 @@ public final class ProxyIdentityBridgeServer {
                 candidates.add(candidate);
             }
         }
-        return new BridgeRequest(sharedSecret, listenPort, explicitHost, candidates);
+        String signature = trimToEmpty(readUtf(in, limited, "signature"));
+        return new BridgeRequest(
+                new BridgeAuth(auth.getServerId(), auth.getTimestamp(), auth.getNonce(), signature),
+                listenPort,
+                explicitHost,
+                candidates
+        );
+    }
+
+    private BridgeAuth readAuth(DataInputStream in, RequestInputStream limited) throws IOException {
+        String serverId = trimToEmpty(readUtf(in, limited, "server id"));
+        long timestamp = in.readLong();
+        String nonce = trimToEmpty(readUtf(in, limited, "nonce"));
+        return new BridgeAuth(serverId, timestamp, nonce, "");
     }
 
     private String readUtf(DataInputStream in, RequestInputStream limited, String label) throws IOException {
@@ -204,8 +215,9 @@ public final class ProxyIdentityBridgeServer {
     }
 
     private BridgeResolution resolve(BridgeRequest request) {
-        if (!matchesSharedSecret(request.getSharedSecret())) {
-            return BridgeResolution.failure("AUTH_FAILED", "shared secret mismatch");
+        BridgeResolution authFailure = authenticateResolve(request);
+        if (authFailure != null) {
+            return authFailure;
         }
         if (request.getListenPort() <= 0 || request.getListenPort() > 65535) {
             return BridgeResolution.failure("BAD_REQUEST", "invalid listen port " + request.getListenPort());
@@ -218,38 +230,22 @@ public final class ProxyIdentityBridgeServer {
             addMatchTokens(requestedHosts, requestedIps, candidate);
         }
 
-        List<ServerMatch> hostMatches = new ArrayList<ServerMatch>();
-        List<ServerMatch> portMatches = new ArrayList<ServerMatch>();
-
-        for (Map.Entry<String, ServerInfo> entry : plugin.getProxy().getServers().entrySet()) {
-            InetSocketAddress address = toInetSocketAddress(entry.getValue().getAddress());
-            if (address == null || address.getPort() != request.getListenPort()) {
-                continue;
-            }
-
-            ServerMatch match = new ServerMatch(entry.getKey(), config.resolveServerGroup(entry.getKey()), address);
-            portMatches.add(match);
-            if (matchesHost(address, requestedHosts, requestedIps)) {
-                hostMatches.add(match);
-            }
+        Map.Entry<String, ServerInfo> entry = findServerEntry(request.getServerId());
+        if (entry == null) {
+            return BridgeResolution.failure("NOT_FOUND", "claimed server identity is not registered");
         }
-
-        if (hostMatches.size() == 1) {
-            ServerMatch match = hostMatches.get(0);
-            return BridgeResolution.success(match.getServerId(), match.getServerGroup(), "OK", "matched by host " + match.describe());
+        InetSocketAddress address = toInetSocketAddress(entry.getValue().getAddress());
+        if (address == null || address.getPort() != request.getListenPort()) {
+            return BridgeResolution.failure("NOT_FOUND", "claimed server identity does not match listener port");
         }
-        if (hostMatches.size() > 1) {
-            return BridgeResolution.failure("AMBIGUOUS", "multiple servers matched host: " + describe(hostMatches));
+        ServerMatch match = new ServerMatch(entry.getKey(), config.resolveServerGroup(entry.getKey()), address);
+        if (matchesHost(address, requestedHosts, requestedIps)) {
+            return BridgeResolution.success(match.getServerId(), match.getServerGroup(), "OK", "matched by bound server identity " + match.describe());
         }
-        if (config.isAllowUniquePortFallback() && portMatches.size() == 1) {
-            ServerMatch match = portMatches.get(0);
-            return BridgeResolution.success(match.getServerId(), match.getServerGroup(), "OK", "matched by unique port " + match.describe());
+        if (config.isAllowUniquePortFallback()) {
+            return BridgeResolution.success(match.getServerId(), match.getServerGroup(), "OK", "matched by bound server identity and port " + match.describe());
         }
-        if (portMatches.size() > 1) {
-            return BridgeResolution.failure("AMBIGUOUS", "multiple servers share port " + request.getListenPort()
-                    + ": " + describe(portMatches));
-        }
-        return BridgeResolution.failure("NOT_FOUND", "no Waterfall server matched port " + request.getListenPort());
+        return BridgeResolution.failure("NOT_FOUND", "claimed server identity does not match host");
     }
 
     private boolean matchesHost(InetSocketAddress address, Set<String> requestedHosts, Set<String> requestedIps) {
@@ -345,8 +341,8 @@ public final class ProxyIdentityBridgeServer {
     }
 
     private void writeResponse(DataOutputStream out, BridgeResolution resolution) throws IOException {
-        out.writeInt(PROTOCOL_MAGIC);
-        out.writeByte(PROTOCOL_VERSION);
+        out.writeInt(ProxyBridgeProtocol.MAGIC);
+        out.writeByte(ProxyBridgeProtocol.VERSION);
         out.writeBoolean(resolution.isSuccess());
         out.writeUTF(resolution.getCode());
         out.writeUTF(resolution.getMessage());
@@ -355,9 +351,26 @@ public final class ProxyIdentityBridgeServer {
         out.flush();
     }
 
-    private PlayerListResolution listPlayers(String sharedSecret) {
-        if (!matchesSharedSecret(sharedSecret)) {
-            return PlayerListResolution.failure("AUTH_FAILED", "shared secret mismatch");
+    private PlayerListResolution listPlayers(BridgeAuth auth) {
+        AuthResult result = authenticateCommon(auth);
+        if (!result.isSuccess()) {
+            return PlayerListResolution.failure(result.getCode(), result.getMessage());
+        }
+        try {
+            if (!ProxyBridgeProtocol.verifyListPlayers(
+                    result.getSecret(),
+                    auth.getServerId(),
+                    auth.getTimestamp(),
+                    auth.getNonce(),
+                    auth.getSignature())) {
+                return PlayerListResolution.failure("AUTH_FAILED", "invalid bridge request signature");
+            }
+        } catch (IOException exception) {
+            return PlayerListResolution.failure("AUTH_FAILED", exception.getMessage());
+        }
+        AuthResult nonceResult = rememberNonce(auth);
+        if (!nonceResult.isSuccess()) {
+            return PlayerListResolution.failure(nonceResult.getCode(), nonceResult.getMessage());
         }
 
         List<PlayerDirectoryEntry> entries = new ArrayList<PlayerDirectoryEntry>();
@@ -386,8 +399,8 @@ public final class ProxyIdentityBridgeServer {
     }
 
     private void writePlayersResponse(DataOutputStream out, PlayerListResolution resolution) throws IOException {
-        out.writeInt(PROTOCOL_MAGIC);
-        out.writeByte(PROTOCOL_VERSION);
+        out.writeInt(ProxyBridgeProtocol.MAGIC);
+        out.writeByte(ProxyBridgeProtocol.VERSION);
         out.writeBoolean(resolution.isSuccess());
         out.writeUTF(resolution.getCode());
         out.writeUTF(resolution.getMessage());
@@ -400,42 +413,87 @@ public final class ProxyIdentityBridgeServer {
         out.flush();
     }
 
-    private String describe(List<ServerMatch> matches) {
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < matches.size(); i++) {
-            if (i > 0) {
-                builder.append(", ");
-            }
-            builder.append(matches.get(i).describe());
+    private BridgeResolution authenticateResolve(BridgeRequest request) {
+        BridgeAuth auth = request.getAuth();
+        AuthResult result = authenticateCommon(auth);
+        if (!result.isSuccess()) {
+            return BridgeResolution.failure(result.getCode(), result.getMessage());
         }
-        return builder.toString();
+        try {
+            if (!ProxyBridgeProtocol.verifyResolve(
+                    result.getSecret(),
+                    auth.getServerId(),
+                    auth.getTimestamp(),
+                    auth.getNonce(),
+                    request.getListenPort(),
+                    request.getExplicitHost(),
+                    request.getCandidates(),
+                    auth.getSignature())) {
+                return BridgeResolution.failure("AUTH_FAILED", "invalid bridge request signature");
+            }
+        } catch (IOException exception) {
+            return BridgeResolution.failure("AUTH_FAILED", exception.getMessage());
+        }
+        AuthResult nonceResult = rememberNonce(auth);
+        if (!nonceResult.isSuccess()) {
+            return BridgeResolution.failure(nonceResult.getCode(), nonceResult.getMessage());
+        }
+        return null;
+    }
+
+    private AuthResult authenticateCommon(BridgeAuth auth) {
+        String serverId = trimToEmpty(auth == null ? null : auth.getServerId());
+        if (serverId.isEmpty()) {
+            return AuthResult.failure("AUTH_FAILED", "server id is required");
+        }
+        String secret = config.resolveSecretForServer(serverId);
+        if (secret.isEmpty()) {
+            return AuthResult.failure("AUTH_FAILED", "server secret is not configured");
+        }
+        String nonce = trimToEmpty(auth.getNonce());
+        if (nonce.isEmpty()) {
+            return AuthResult.failure("AUTH_FAILED", "nonce is required");
+        }
+        long now = System.currentTimeMillis();
+        long skew = Math.abs(now - auth.getTimestamp());
+        if (skew > config.getAuthTimestampSkewMs()) {
+            return AuthResult.failure("AUTH_FAILED", "request timestamp is outside allowed skew");
+        }
+        return AuthResult.success(secret);
+    }
+
+    private AuthResult rememberNonce(BridgeAuth auth) {
+        boolean accepted = nonceCache.mark(
+                auth.getServerId(),
+                auth.getNonce(),
+                System.currentTimeMillis(),
+                config.getAuthNonceTtlMs()
+        );
+        return accepted
+                ? AuthResult.success("")
+                : AuthResult.failure("AUTH_REPLAY", "bridge request nonce was already used");
+    }
+
+    private Map.Entry<String, ServerInfo> findServerEntry(String serverId) {
+        String normalized = trimToEmpty(serverId);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        for (Map.Entry<String, ServerInfo> entry : plugin.getProxy().getServers().entrySet()) {
+            if (normalized.equals(entry.getKey())) {
+                return entry;
+            }
+        }
+        for (Map.Entry<String, ServerInfo> entry : plugin.getProxy().getServers().entrySet()) {
+            if (normalized.equalsIgnoreCase(entry.getKey())) {
+                return entry;
+            }
+        }
+        return null;
     }
 
     private String normalize(String value) {
         return trimToEmpty(value).toLowerCase();
-    }
-
-    private boolean matchesSharedSecret(String candidate) {
-        return constantTimeEquals(bytes(config.getSharedSecret()), bytes(trimToEmpty(candidate)));
-    }
-
-    private boolean constantTimeEquals(byte[] expected, byte[] actual) {
-        if (expected == null) {
-            expected = new byte[0];
-        }
-        if (actual == null) {
-            actual = new byte[0];
-        }
-        int diff = expected.length ^ actual.length;
-        for (int i = 0; i < expected.length; i++) {
-            byte actualByte = i < actual.length ? actual[i] : 0;
-            diff |= expected[i] ^ actualByte;
-        }
-        return diff == 0;
-    }
-
-    private byte[] bytes(String value) {
-        return (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
     }
 
     private String trimToEmpty(String value) {
@@ -489,21 +547,88 @@ public final class ProxyIdentityBridgeServer {
         }
     }
 
+    static final class ReplayNonceCache {
+        private final ConcurrentMap<String, Long> nonces = new ConcurrentHashMap<String, Long>();
+
+        boolean mark(String serverId, String nonce, long nowMillis, long ttlMillis) {
+            purge(nowMillis);
+            String key = trimToEmptyStatic(serverId) + '\u0000' + trimToEmptyStatic(nonce);
+            if (key.length() <= 1) {
+                return false;
+            }
+            long expiresAt = nowMillis + Math.max(1L, ttlMillis);
+            Long previous = nonces.putIfAbsent(key, Long.valueOf(expiresAt));
+            if (previous == null) {
+                return true;
+            }
+            if (previous.longValue() <= nowMillis && nonces.replace(key, previous, Long.valueOf(expiresAt))) {
+                return true;
+            }
+            return false;
+        }
+
+        private void purge(long nowMillis) {
+            for (Map.Entry<String, Long> entry : nonces.entrySet()) {
+                if (entry.getValue().longValue() <= nowMillis) {
+                    nonces.remove(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+
+        private static String trimToEmptyStatic(String value) {
+            return value == null ? "" : value.trim();
+        }
+    }
+
+    private static final class BridgeAuth {
+        private final String serverId;
+        private final long timestamp;
+        private final String nonce;
+        private final String signature;
+
+        private BridgeAuth(String serverId, long timestamp, String nonce, String signature) {
+            this.serverId = serverId == null ? "" : serverId;
+            this.timestamp = timestamp;
+            this.nonce = nonce == null ? "" : nonce;
+            this.signature = signature == null ? "" : signature;
+        }
+
+        private String getServerId() {
+            return serverId;
+        }
+
+        private long getTimestamp() {
+            return timestamp;
+        }
+
+        private String getNonce() {
+            return nonce;
+        }
+
+        private String getSignature() {
+            return signature;
+        }
+    }
+
     private static final class BridgeRequest {
-        private final String sharedSecret;
+        private final BridgeAuth auth;
         private final int listenPort;
         private final String explicitHost;
         private final Set<String> candidates;
 
-        private BridgeRequest(String sharedSecret, int listenPort, String explicitHost, Set<String> candidates) {
-            this.sharedSecret = sharedSecret;
+        private BridgeRequest(BridgeAuth auth, int listenPort, String explicitHost, Set<String> candidates) {
+            this.auth = auth;
             this.listenPort = listenPort;
             this.explicitHost = explicitHost;
             this.candidates = candidates;
         }
 
-        public String getSharedSecret() {
-            return sharedSecret;
+        public BridgeAuth getAuth() {
+            return auth;
+        }
+
+        public String getServerId() {
+            return auth == null ? "" : auth.getServerId();
         }
 
         public int getListenPort() {
@@ -516,6 +641,44 @@ public final class ProxyIdentityBridgeServer {
 
         public Set<String> getCandidates() {
             return candidates;
+        }
+    }
+
+    private static final class AuthResult {
+        private final boolean success;
+        private final String code;
+        private final String message;
+        private final String secret;
+
+        private AuthResult(boolean success, String code, String message, String secret) {
+            this.success = success;
+            this.code = code == null ? "AUTH_FAILED" : code;
+            this.message = message == null ? "" : message;
+            this.secret = secret == null ? "" : secret;
+        }
+
+        private static AuthResult success(String secret) {
+            return new AuthResult(true, "OK", "success", secret);
+        }
+
+        private static AuthResult failure(String code, String message) {
+            return new AuthResult(false, code, message, "");
+        }
+
+        private boolean isSuccess() {
+            return success;
+        }
+
+        private String getCode() {
+            return code;
+        }
+
+        private String getMessage() {
+            return message;
+        }
+
+        private String getSecret() {
+            return secret;
         }
     }
 

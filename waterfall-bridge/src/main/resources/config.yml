@@ -22,6 +22,21 @@ listener:
   max-string-length: 256
   max-address-candidates: 32
 
+server-auth:
+  # v3 桥接请求使用 serverId + timestamp + nonce + HMAC-SHA256；nonce 会短期缓存防重放。
+  timestamp-skew-ms: 60000
+  nonce-ttl-ms: 120000
+  # 迁移旧配置时可临时打开；生产建议保持 false，并为每个子服配置独立密钥。
+  allow-global-secret-fallback: false
+  # 每个 key 必须等于代理端 config.yml 的 servers 节点名；值必须与对应后端 server.proxy-bridge secret 一致。
+  # 优先使用 secret-env 或 secret-files，secrets 只适合本地临时环境。
+  secret-env:
+    # lobby-1: "LMCORE_BRIDGE_SECRET_LOBBY_1"
+  secret-files:
+    # lobby-1: "D:/minecraft/secrets/lmcore-bridge-lobby-1.txt"
+  secrets:
+    # lobby-1: "replace-with-at-least-32-random-bytes"
+
 matcher:
   # 当多个子服端口不同但主机名无法匹配时，是否允许“唯一端口”直接判定。安全默认关闭。
   allow-unique-port-fallback: false

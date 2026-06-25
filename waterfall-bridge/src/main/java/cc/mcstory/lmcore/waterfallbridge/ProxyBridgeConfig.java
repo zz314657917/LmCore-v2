@@ -23,6 +23,8 @@ public final class ProxyBridgeConfig {
     public static final int DEFAULT_MAX_REQUEST_BYTES = 8192;
     public static final int DEFAULT_MAX_STRING_LENGTH = 256;
     public static final int DEFAULT_MAX_ADDRESS_CANDIDATES = 32;
+    public static final int DEFAULT_AUTH_TIMESTAMP_SKEW_MS = 60000;
+    public static final int DEFAULT_AUTH_NONCE_TTL_MS = 120000;
 
     private final String listenerHost;
     private final int listenerPort;
@@ -34,6 +36,10 @@ public final class ProxyBridgeConfig {
     private final int maxRequestBytes;
     private final int maxStringLength;
     private final int maxAddressCandidates;
+    private final int authTimestampSkewMs;
+    private final int authNonceTtlMs;
+    private final boolean allowGlobalSecretFallback;
+    private final Map<String, String> serverSecrets;
     private final boolean allowUniquePortFallback;
     private final boolean resolveHostnames;
     private final String defaultServerGroup;
@@ -52,6 +58,8 @@ public final class ProxyBridgeConfig {
                 DEFAULT_WORKER_THREADS, DEFAULT_WORKER_QUEUE_SIZE,
                 DEFAULT_REQUEST_DEADLINE_MS, DEFAULT_MAX_REQUEST_BYTES,
                 DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_ADDRESS_CANDIDATES,
+                DEFAULT_AUTH_TIMESTAMP_SKEW_MS, DEFAULT_AUTH_NONCE_TTL_MS, false,
+                Collections.<String, String>emptyMap(),
                 allowUniquePortFallback, resolveHostnames,
                 defaultServerGroup, serverGroups,
                 transferBarrierEnabled, transferBarrierTimeoutMs,
@@ -62,6 +70,9 @@ public final class ProxyBridgeConfig {
                              int workerThreads, int workerQueueSize,
                              int requestDeadlineMs, int maxRequestBytes,
                              int maxStringLength, int maxAddressCandidates,
+                             int authTimestampSkewMs, int authNonceTtlMs,
+                             boolean allowGlobalSecretFallback,
+                             Map<String, String> serverSecrets,
                              boolean allowUniquePortFallback, boolean resolveHostnames,
                              String defaultServerGroup, Map<String, String> serverGroups,
                              boolean transferBarrierEnabled, int transferBarrierTimeoutMs,
@@ -76,6 +87,10 @@ public final class ProxyBridgeConfig {
         this.maxRequestBytes = positive(maxRequestBytes, DEFAULT_MAX_REQUEST_BYTES);
         this.maxStringLength = positive(maxStringLength, DEFAULT_MAX_STRING_LENGTH);
         this.maxAddressCandidates = positive(maxAddressCandidates, DEFAULT_MAX_ADDRESS_CANDIDATES);
+        this.authTimestampSkewMs = positive(authTimestampSkewMs, DEFAULT_AUTH_TIMESTAMP_SKEW_MS);
+        this.authNonceTtlMs = positive(authNonceTtlMs, DEFAULT_AUTH_NONCE_TTL_MS);
+        this.allowGlobalSecretFallback = allowGlobalSecretFallback;
+        this.serverSecrets = Collections.unmodifiableMap(validateServerSecrets(serverSecrets));
         this.allowUniquePortFallback = allowUniquePortFallback;
         this.resolveHostnames = resolveHostnames;
         this.defaultServerGroup = trimToEmpty(defaultServerGroup);
@@ -101,6 +116,10 @@ public final class ProxyBridgeConfig {
                 positive(root.getInt("listener.max-request-bytes", DEFAULT_MAX_REQUEST_BYTES), DEFAULT_MAX_REQUEST_BYTES),
                 positive(root.getInt("listener.max-string-length", DEFAULT_MAX_STRING_LENGTH), DEFAULT_MAX_STRING_LENGTH),
                 positive(root.getInt("listener.max-address-candidates", DEFAULT_MAX_ADDRESS_CANDIDATES), DEFAULT_MAX_ADDRESS_CANDIDATES),
+                positive(root.getInt("server-auth.timestamp-skew-ms", DEFAULT_AUTH_TIMESTAMP_SKEW_MS), DEFAULT_AUTH_TIMESTAMP_SKEW_MS),
+                positive(root.getInt("server-auth.nonce-ttl-ms", DEFAULT_AUTH_NONCE_TTL_MS), DEFAULT_AUTH_NONCE_TTL_MS),
+                root.getBoolean("server-auth.allow-global-secret-fallback", false),
+                loadServerSecrets(root),
                 root.getBoolean("matcher.allow-unique-port-fallback", false),
                 root.getBoolean("matcher.resolve-hostnames", false),
                 root.getString("server-groups.default", ""),
@@ -150,6 +169,26 @@ public final class ProxyBridgeConfig {
 
     public int getMaxAddressCandidates() {
         return maxAddressCandidates;
+    }
+
+    public int getAuthTimestampSkewMs() {
+        return authTimestampSkewMs;
+    }
+
+    public int getAuthNonceTtlMs() {
+        return authNonceTtlMs;
+    }
+
+    public boolean isAllowGlobalSecretFallback() {
+        return allowGlobalSecretFallback;
+    }
+
+    public String resolveSecretForServer(String serverId) {
+        String secret = serverSecrets.get(trimToEmpty(serverId));
+        if (secret != null) {
+            return secret;
+        }
+        return allowGlobalSecretFallback ? sharedSecret : "";
     }
 
     public boolean isAllowUniquePortFallback() {
@@ -275,6 +314,72 @@ public final class ProxyBridgeConfig {
     private static String defaultIfBlank(String value, String fallback) {
         String normalized = trimToEmpty(value);
         return normalized.isEmpty() ? fallback : normalized;
+    }
+
+    private static Map<String, String> loadServerSecrets(Configuration root) {
+        Map<String, String> secrets = new LinkedHashMap<String, String>();
+        if (root == null) {
+            return secrets;
+        }
+        putPlainServerSecrets(root.getSection("server-auth.secrets"), secrets);
+        putServerSecretFiles(root.getSection("server-auth.secret-files"), secrets);
+        putServerSecretEnv(root.getSection("server-auth.secret-env"), secrets);
+        return secrets;
+    }
+
+    private static void putPlainServerSecrets(Configuration section, Map<String, String> secrets) {
+        if (section == null) {
+            return;
+        }
+        for (String serverId : section.getKeys()) {
+            putSecret(secrets, serverId, section.getString(serverId));
+        }
+    }
+
+    private static void putServerSecretFiles(Configuration section, Map<String, String> secrets) {
+        if (section == null) {
+            return;
+        }
+        for (String serverId : section.getKeys()) {
+            putSecret(secrets, serverId, readFile(trimToEmpty(section.getString(serverId))));
+        }
+    }
+
+    private static void putServerSecretEnv(Configuration section, Map<String, String> secrets) {
+        if (section == null) {
+            return;
+        }
+        for (String serverId : section.getKeys()) {
+            putSecret(secrets, serverId, readEnv(trimToEmpty(section.getString(serverId))));
+        }
+    }
+
+    private static void putSecret(Map<String, String> secrets, String serverId, String secret) {
+        String normalizedServerId = trimToEmpty(serverId);
+        String normalizedSecret = trimToEmpty(secret);
+        if (!normalizedServerId.isEmpty() && !normalizedSecret.isEmpty()) {
+            secrets.put(normalizedServerId, normalizedSecret);
+        }
+    }
+
+    private static Map<String, String> validateServerSecrets(Map<String, String> input) {
+        Map<String, String> secrets = new LinkedHashMap<String, String>();
+        if (input == null) {
+            return secrets;
+        }
+        for (Map.Entry<String, String> entry : input.entrySet()) {
+            String serverId = trimToEmpty(entry.getKey());
+            String secret = trimToEmpty(entry.getValue());
+            if (serverId.isEmpty() || secret.isEmpty()) {
+                continue;
+            }
+            if (secret.getBytes(StandardCharsets.UTF_8).length < MIN_SHARED_SECRET_BYTES) {
+                throw new IllegalStateException("Bridge secret for server " + serverId
+                        + " must be at least " + MIN_SHARED_SECRET_BYTES + " UTF-8 bytes");
+            }
+            secrets.put(serverId, secret);
+        }
+        return secrets;
     }
 
     private static String requireSharedSecret(String value) {

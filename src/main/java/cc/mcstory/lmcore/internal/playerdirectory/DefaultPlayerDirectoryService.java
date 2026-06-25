@@ -3,6 +3,7 @@ package cc.mcstory.lmcore.internal.playerdirectory;
 import cc.mcstory.lmcore.api.PlayerDirectoryEntry;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
+import cc.mcstory.lmcore.internal.server.ProxyBridgeProtocol;
 import cc.mcstory.lmcore.internal.server.ProxyBridgeSecretResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -24,9 +25,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 public final class DefaultPlayerDirectoryService implements PlayerDirectoryService {
-    private static final int PROTOCOL_MAGIC = 0x4C4D4342;
-    private static final byte PROTOCOL_VERSION = 2;
-    private static final byte OP_LIST_PLAYERS = 2;
     private static final int MAX_PLAYER_COUNT = 10000;
     private static final long DEFAULT_CACHE_TTL_MILLIS = 1000L;
 
@@ -207,19 +205,16 @@ public final class DefaultPlayerDirectoryService implements PlayerDirectoryServi
             socket.setSoTimeout(readTimeoutMs);
 
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            out.writeInt(PROTOCOL_MAGIC);
-            out.writeByte(PROTOCOL_VERSION);
-            out.writeByte(OP_LIST_PLAYERS);
-            out.writeUTF(bridgeSecret);
+            ProxyBridgeProtocol.writeListPlayersRequest(out, defaultIfBlank(serverIdentity.serverId(), "default"), bridgeSecret);
             out.flush();
 
             DataInputStream in = new DataInputStream(socket.getInputStream());
             int magic = in.readInt();
-            if (magic != PROTOCOL_MAGIC) {
+            if (magic != ProxyBridgeProtocol.MAGIC) {
                 throw new IOException("unexpected protocol magic");
             }
             byte version = in.readByte();
-            if (version != PROTOCOL_VERSION) {
+            if (version != ProxyBridgeProtocol.VERSION) {
                 throw new IOException("unsupported protocol version " + version);
             }
             boolean success = in.readBoolean();

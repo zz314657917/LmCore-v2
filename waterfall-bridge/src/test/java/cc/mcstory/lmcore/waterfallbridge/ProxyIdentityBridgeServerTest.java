@@ -47,4 +47,13 @@ public final class ProxyIdentityBridgeServerTest {
             assertEquals("request deadline exceeded", expected.getMessage());
         }
     }
+
+    @Test
+    public void replayNonceCacheRejectsDuplicateWithinTtlAndAllowsExpiredNonce() {
+        ProxyIdentityBridgeServer.ReplayNonceCache cache = new ProxyIdentityBridgeServer.ReplayNonceCache();
+
+        assertEquals(true, cache.mark("cell-01", "nonce-1", 1000L, 100L));
+        assertEquals(false, cache.mark("cell-01", "nonce-1", 1050L, 100L));
+        assertEquals(true, cache.mark("cell-01", "nonce-1", 1101L, 100L));
+    }
 }
