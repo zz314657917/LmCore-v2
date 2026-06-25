@@ -9,28 +9,46 @@ import cc.mcstory.lmcore.api.SchedulerService;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 public final class DefaultAiService implements AiService {
     private static final String DEFAULT_USER_AGENT = "okhttp/4.12.0";
     private static final String WIRE_API_CHAT_COMPLETIONS = "chat_completions";
     private static final String WIRE_API_RESPONSES = "responses";
     private static final int MAX_ERROR_BODY_LENGTH = 500;
+    private static final int DEFAULT_MAX_RESPONSE_BYTES = 1048576;
+    private static final int MAX_RESPONSE_BYTES_LIMIT = 4194304;
+    private static final int MAX_MESSAGE_COUNT = 32;
+    private static final int MAX_SINGLE_MESSAGE_CHARS = 4096;
+    private static final int MAX_TOTAL_MESSAGE_CHARS = 16384;
+    private static final int MAX_REQUEST_TOKENS = 8192;
+    private static final int AI_WORKER_THREADS = 2;
+    private static final int AI_QUEUE_CAPACITY = 32;
+    private static final double DEFAULT_TEMPERATURE = 0.2D;
 
     private final JavaPlugin plugin;
     private final JsonService json;
-    private final SchedulerService scheduler;
+    private final BooleanSupplier primaryThreadChecker;
+    private final AtomicInteger workerCounter = new AtomicInteger();
+    private final ThreadPoolExecutor executor;
 
     private volatile boolean enabled;
     private volatile String baseUrl = "https://api.openai.com/v1";
@@ -42,11 +60,42 @@ public final class DefaultAiService implements AiService {
     private volatile int timeoutMs = 30000;
     private volatile double temperature = 0.2D;
     private volatile int maxTokens = 800;
+    private volatile int maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES;
 
     public DefaultAiService(JavaPlugin plugin, JsonService json, SchedulerService scheduler) {
+        this(plugin, json, scheduler, new BooleanSupplier() {
+            @Override
+            public boolean getAsBoolean() {
+                return isPrimaryThreadSafe();
+            }
+        });
+    }
+
+    DefaultAiService(JavaPlugin plugin, JsonService json, SchedulerService scheduler, BooleanSupplier primaryThreadChecker) {
         this.plugin = plugin;
         this.json = json;
-        this.scheduler = scheduler;
+        this.primaryThreadChecker = primaryThreadChecker == null ? new BooleanSupplier() {
+            @Override
+            public boolean getAsBoolean() {
+                return false;
+            }
+        } : primaryThreadChecker;
+        this.executor = new ThreadPoolExecutor(
+                AI_WORKER_THREADS,
+                AI_WORKER_THREADS,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<Runnable>(AI_QUEUE_CAPACITY),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable, "LmCore-Ai-" + workerCounter.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
     }
 
     public void reload(FileConfiguration config) {
@@ -58,8 +107,14 @@ public final class DefaultAiService implements AiService {
         reasoningEffort = trimToEmpty(config.getString("ai.reasoning-effort"));
         userAgent = choose(config.getString("ai.user-agent"), DEFAULT_USER_AGENT);
         timeoutMs = Math.max(1000, config.getInt("ai.timeout-ms", 30000));
-        temperature = config.getDouble("ai.temperature", 0.2D);
-        maxTokens = Math.max(1, config.getInt("ai.max-tokens", 800));
+        temperature = safeTemperature(config.getDouble("ai.temperature", DEFAULT_TEMPERATURE));
+        maxTokens = bounded(config.getInt("ai.max-tokens", 800), 1, MAX_REQUEST_TOKENS, 800);
+        maxResponseBytes = bounded(
+                config.getInt("ai.max-response-bytes", DEFAULT_MAX_RESPONSE_BYTES),
+                1024,
+                MAX_RESPONSE_BYTES_LIMIT,
+                DEFAULT_MAX_RESPONSE_BYTES
+        );
     }
 
     @Override
@@ -80,9 +135,10 @@ public final class DefaultAiService implements AiService {
         if (apiKey == null || apiKey.trim().length() == 0) {
             throw new IOException("AI api-key is empty.");
         }
-        if (request == null || request.getMessages().isEmpty()) {
-            throw new IOException("AI request requires at least one message.");
+        if (primaryThreadChecker.getAsBoolean()) {
+            throw new IOException("AI sync chat must not run on Bukkit primary thread.");
         }
+        validateRequest(request);
 
         JsonObject body = buildRequestBody(request);
 
@@ -103,16 +159,20 @@ public final class DefaultAiService implements AiService {
     @Override
     public CompletableFuture<AiResponse> chatAsync(final AiRequest request) {
         final CompletableFuture<AiResponse> future = new CompletableFuture<AiResponse>();
-        scheduler.runAsync(plugin, new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    future.complete(chat(request));
-                } catch (Throwable t) {
-                    future.completeExceptionally(t);
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        future.complete(chat(request));
+                    } catch (Throwable t) {
+                        future.completeExceptionally(t);
+                    }
                 }
-            }
-        });
+            });
+        } catch (RejectedExecutionException exception) {
+            future.completeExceptionally(new IOException("AI request queue is full.", exception));
+        }
         return future;
     }
 
@@ -129,7 +189,12 @@ public final class DefaultAiService implements AiService {
         if (!reasoningEffort.isEmpty()) {
             message += ", reasoning-effort=" + reasoningEffort;
         }
+        message += ", max-response-bytes=" + maxResponseBytes;
         return message;
+    }
+
+    public void shutdown() {
+        executor.shutdownNow();
     }
 
     private String endpoint() {
@@ -159,8 +224,8 @@ public final class DefaultAiService implements AiService {
     private JsonObject buildChatCompletionsRequestBody(AiRequest request) {
         JsonObject body = new JsonObject();
         body.addProperty("model", choose(request.getModel(), model));
-        body.addProperty("temperature", request.getTemperature() == null ? temperature : request.getTemperature());
-        body.addProperty("max_tokens", request.getMaxTokens() == null ? maxTokens : request.getMaxTokens());
+        body.addProperty("temperature", effectiveTemperature(request));
+        body.addProperty("max_tokens", effectiveMaxTokens(request));
         JsonArray messages = new JsonArray();
         for (AiMessage message : request.getMessages()) {
             JsonObject item = new JsonObject();
@@ -175,8 +240,8 @@ public final class DefaultAiService implements AiService {
     private JsonObject buildResponsesRequestBody(AiRequest request) {
         JsonObject body = new JsonObject();
         body.addProperty("model", choose(request.getModel(), model));
-        body.addProperty("temperature", request.getTemperature() == null ? temperature : request.getTemperature());
-        body.addProperty("max_output_tokens", request.getMaxTokens() == null ? maxTokens : request.getMaxTokens());
+        body.addProperty("temperature", effectiveTemperature(request));
+        body.addProperty("max_output_tokens", effectiveMaxTokens(request));
         if (request.getMessages().size() == 1) {
             AiMessage first = request.getMessages().get(0);
             if ("user".equalsIgnoreCase(trimToEmpty(first.getRole()))) {
@@ -236,7 +301,7 @@ public final class DefaultAiService implements AiService {
             }
 
             int status = connection.getResponseCode();
-            String response = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            String response = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream(), maxResponseBytes);
             if (status >= 400) {
                 throw new IOException("AI request failed, http=" + status + ", body=" + summarizeErrorBody(response));
             }
@@ -355,21 +420,87 @@ public final class DefaultAiService implements AiService {
         return value != 0 ? value : intValue(fallback);
     }
 
-    private String read(InputStream input) throws IOException {
+    private String read(InputStream input, int maxBytes) throws IOException {
         if (input == null) {
             return "";
         }
-        StringBuilder builder = new StringBuilder();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+        byte[] buffer = new byte[4096];
+        int total = 0;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
         try {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                builder.append(line);
+            int length;
+            while ((length = input.read(buffer)) != -1) {
+                total += length;
+                if (total > maxBytes) {
+                    throw new IOException("AI response body is too large.");
+                }
+                output.write(buffer, 0, length);
             }
         } finally {
-            reader.close();
+            input.close();
         }
-        return builder.toString();
+        return new String(output.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private void validateRequest(AiRequest request) throws IOException {
+        if (request == null || request.getMessages().isEmpty()) {
+            throw new IOException("AI request requires at least one message.");
+        }
+        if (request.getMessages().size() > MAX_MESSAGE_COUNT) {
+            throw new IOException("AI request has too many messages.");
+        }
+        int totalChars = 0;
+        for (AiMessage message : request.getMessages()) {
+            if (message == null) {
+                throw new IOException("AI request contains null message.");
+            }
+            String content = trimToEmpty(message.getContent());
+            if (content.length() > MAX_SINGLE_MESSAGE_CHARS) {
+                throw new IOException("AI message is too long.");
+            }
+            totalChars += content.length();
+            if (totalChars > MAX_TOTAL_MESSAGE_CHARS) {
+                throw new IOException("AI request content is too long.");
+            }
+        }
+        Integer requestedTokens = request.getMaxTokens();
+        if (requestedTokens != null && requestedTokens.intValue() <= 0) {
+            throw new IOException("AI maxTokens must be positive.");
+        }
+        Double requestedTemperature = request.getTemperature();
+        if (requestedTemperature != null
+                && (!Double.isFinite(requestedTemperature.doubleValue())
+                || requestedTemperature.doubleValue() < 0.0D
+                || requestedTemperature.doubleValue() > 2.0D)) {
+            throw new IOException("AI temperature must be finite and between 0 and 2.");
+        }
+    }
+
+    private int effectiveMaxTokens(AiRequest request) {
+        Integer requestedTokens = request.getMaxTokens();
+        if (requestedTokens == null) {
+            return maxTokens;
+        }
+        return Math.max(1, Math.min(Math.min(requestedTokens.intValue(), maxTokens), MAX_REQUEST_TOKENS));
+    }
+
+    private double effectiveTemperature(AiRequest request) {
+        Double requestedTemperature = request.getTemperature();
+        return requestedTemperature == null ? temperature : requestedTemperature.doubleValue();
+    }
+
+    private int bounded(int value, int min, int max, int fallback) {
+        if (value < min) {
+            return fallback;
+        }
+        return Math.min(value, max);
+    }
+
+    private double safeTemperature(double value) {
+        if (!Double.isFinite(value) || value < 0.0D || value > 2.0D) {
+            return DEFAULT_TEMPERATURE;
+        }
+        return value;
     }
 
     private String choose(String override, String fallback) {
@@ -383,6 +514,14 @@ public final class DefaultAiService implements AiService {
 
     private String trimToEmpty(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private static boolean isPrimaryThreadSafe() {
+        try {
+            return Bukkit.isPrimaryThread();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private CompletableFuture<AiResponse> failedFuture(Throwable throwable) {

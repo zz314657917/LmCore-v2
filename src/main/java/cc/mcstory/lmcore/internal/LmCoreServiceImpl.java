@@ -354,6 +354,7 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         redis.shutdown();
         logCleanup.shutdown();
         chat.shutdown();
+        ai.shutdown();
         scheduler.shutdown();
         databases.shutdown();
     }

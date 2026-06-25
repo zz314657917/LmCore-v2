@@ -1,5 +1,6 @@
 package cc.mcstory.lmcore.internal.ai;
 
+import cc.mcstory.lmcore.api.AiRequest;
 import cc.mcstory.lmcore.api.AiResponse;
 import cc.mcstory.lmcore.api.SchedulerService;
 import cc.mcstory.lmcore.internal.json.DefaultJsonService;
@@ -18,8 +19,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class DefaultAiServiceTest {
@@ -90,6 +93,25 @@ public final class DefaultAiServiceTest {
                 exchange.close();
             }
         });
+        server.createContext("/v1/large/chat/completions", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                requestPath = exchange.getRequestURI().getPath();
+                requestBody = read(exchange.getRequestBody());
+                StringBuilder builder = new StringBuilder();
+                builder.append("{\"id\":\"chatcmpl-large\",\"object\":\"chat.completion\",\"model\":\"gpt-5.4\",");
+                builder.append("\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"");
+                for (int index = 0; index < 4096; index++) {
+                    builder.append('x');
+                }
+                builder.append("\"}}]}");
+                byte[] body = builder.toString().getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            }
+        });
         server.start();
     }
 
@@ -102,13 +124,7 @@ public final class DefaultAiServiceTest {
 
     @Test
     public void chatShouldUseExplicitNonJavaUserAgent() throws IOException {
-        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler());
-        YamlConfiguration config = new YamlConfiguration();
-        config.set("ai.enabled", true);
-        config.set("ai.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
-        config.set("ai.api-key", "fac-test-key");
-        config.set("ai.model", "gpt-5.4");
-        service.reload(config);
+        DefaultAiService service = service("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
 
         AiResponse response = service.chat("你好");
 
@@ -122,7 +138,7 @@ public final class DefaultAiServiceTest {
 
     @Test
     public void responsesModeShouldCallResponsesEndpointAndParseOutputText() throws IOException {
-        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler());
+        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler(), falsePrimaryThread());
         YamlConfiguration config = new YamlConfiguration();
         config.set("ai.enabled", true);
         config.set("ai.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
@@ -147,13 +163,7 @@ public final class DefaultAiServiceTest {
 
     @Test
     public void httpErrorShouldNotExposeFullResponseBody() {
-        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler());
-        YamlConfiguration config = new YamlConfiguration();
-        config.set("ai.enabled", true);
-        config.set("ai.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/fail");
-        config.set("ai.api-key", "fac-test-key");
-        config.set("ai.model", "gpt-5.4");
-        service.reload(config);
+        DefaultAiService service = service("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/fail");
 
         try {
             service.chat("hello");
@@ -166,6 +176,117 @@ public final class DefaultAiServiceTest {
             return;
         }
         throw new AssertionError("AI request should fail");
+    }
+
+    @Test
+    public void syncChatShouldRejectPrimaryThreadBeforeHttpRequest() {
+        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler(), truePrimaryThread());
+        YamlConfiguration config = baseConfig("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+        service.reload(config);
+
+        try {
+            service.chat("hello");
+        } catch (IOException exception) {
+            assertTrue(exception.getMessage().contains("must not run on Bukkit primary thread"));
+            assertNull(requestPath);
+            return;
+        }
+        throw new AssertionError("AI sync chat should be rejected on primary thread");
+    }
+
+    @Test
+    public void responseBodyShouldHaveByteLimit() {
+        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler(), falsePrimaryThread());
+        YamlConfiguration config = baseConfig("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/large");
+        config.set("ai.max-response-bytes", 1024);
+        service.reload(config);
+
+        try {
+            service.chat("hello");
+        } catch (IOException exception) {
+            assertTrue(exception.getMessage().contains("AI response body is too large"));
+            return;
+        }
+        throw new AssertionError("AI oversized response should fail");
+    }
+
+    @Test
+    public void requestValidationShouldRejectOversizedMessageBeforeHttpRequest() {
+        DefaultAiService service = service("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+
+        try {
+            service.chat(AiRequest.builder().user(repeat('x', 4097)).build());
+        } catch (IOException exception) {
+            assertTrue(exception.getMessage().contains("AI message is too long"));
+            assertNull(requestPath);
+            return;
+        }
+        throw new AssertionError("AI oversized request should fail");
+    }
+
+    @Test
+    public void requestMaxTokensShouldBeClampedByConfiguredLimit() throws IOException {
+        DefaultAiService service = service("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+
+        service.chat(AiRequest.builder().user("hello").maxTokens(5000).build());
+
+        assertTrue(requestBody.contains("\"max_tokens\":800"));
+    }
+
+    @Test
+    public void requestValidationShouldRejectInvalidTemperatureBeforeHttpRequest() {
+        DefaultAiService service = service("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+
+        try {
+            service.chat(AiRequest.builder().user("hello").temperature(Double.NaN).build());
+        } catch (IOException exception) {
+            assertTrue(exception.getMessage().contains("AI temperature must be finite"));
+            assertNull(requestPath);
+            return;
+        }
+        throw new AssertionError("AI invalid temperature should fail");
+    }
+
+    @Test
+    public void asyncChatShouldUseDedicatedWorkerPool() throws Exception {
+        DefaultAiService service = service("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+
+        AiResponse response = service.chatAsync("你好").get(5L, TimeUnit.SECONDS);
+
+        assertEquals("pong", response.getContent());
+    }
+
+    private DefaultAiService service(String baseUrl) {
+        DefaultAiService service = new DefaultAiService(null, new DefaultJsonService(), noOpScheduler(), falsePrimaryThread());
+        service.reload(baseConfig(baseUrl));
+        return service;
+    }
+
+    private YamlConfiguration baseConfig(String baseUrl) {
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("ai.enabled", true);
+        config.set("ai.base-url", baseUrl);
+        config.set("ai.api-key", "fac-test-key");
+        config.set("ai.model", "gpt-5.4");
+        return config;
+    }
+
+    private java.util.function.BooleanSupplier falsePrimaryThread() {
+        return new java.util.function.BooleanSupplier() {
+            @Override
+            public boolean getAsBoolean() {
+                return false;
+            }
+        };
+    }
+
+    private java.util.function.BooleanSupplier truePrimaryThread() {
+        return new java.util.function.BooleanSupplier() {
+            @Override
+            public boolean getAsBoolean() {
+                return true;
+            }
+        };
     }
 
     private SchedulerService noOpScheduler() {
@@ -204,5 +325,13 @@ public final class DefaultAiServiceTest {
             output.write(buffer, 0, length);
         }
         return new String(output.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private String repeat(char value, int count) {
+        StringBuilder builder = new StringBuilder(count);
+        for (int index = 0; index < count; index++) {
+            builder.append(value);
+        }
+        return builder.toString();
     }
 }
