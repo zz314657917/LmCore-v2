@@ -9,7 +9,7 @@ param(
     [string]$BlackBoxProRoot = "F:/mcplugins/BlackBoxPro-dev-2.0",
     [string]$CellConfigPath = "",
     [string]$MySqlClientConfigPath = "F:/services/MariaDB/client-root.ini",
-    [string]$SharedSecret = "lmcore-test-cell-secret",
+    [string]$SharedSecret = "lmcore-test-cell-secret-32-bytes-minimum",
     [string]$SchemaScriptPath = "",
     [string]$BridgeContractScriptPath = "",
     [string]$BridgeSmokeScriptPath = "",

@@ -3,6 +3,7 @@ package cc.mcstory.lmcore.internal.playerdirectory;
 import cc.mcstory.lmcore.api.PlayerDirectoryEntry;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
+import cc.mcstory.lmcore.internal.server.ProxyBridgeSecretResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
@@ -106,7 +107,7 @@ public final class DefaultPlayerDirectoryService implements PlayerDirectoryServi
         bridgeEnabled = config.getBoolean("server.proxy-bridge.enabled", false);
         bridgeHost = defaultIfBlank(config.getString("server.proxy-bridge.host"), "127.0.0.1");
         bridgePort = normalizePort(config.getInt("server.proxy-bridge.port", 19132), 19132);
-        bridgeSecret = trimToEmpty(config.getString("server.proxy-bridge.shared-secret"));
+        bridgeSecret = ProxyBridgeSecretResolver.resolve(config);
         connectTimeoutMs = positiveInt(config.getInt("server.proxy-bridge.connect-timeout-ms", 3000), 3000);
         readTimeoutMs = positiveInt(config.getInt("server.proxy-bridge.read-timeout-ms", 3000), 3000);
         cacheTtlMillis = positiveLong(config.getLong("server.proxy-bridge.player-directory-cache-ttl-ms", DEFAULT_CACHE_TTL_MILLIS), DEFAULT_CACHE_TTL_MILLIS);
@@ -131,9 +132,10 @@ public final class DefaultPlayerDirectoryService implements PlayerDirectoryServi
             lastStatus = "local-only, count=" + entries.size();
             return entries;
         }
-        if (bridgeSecret.isEmpty()) {
+        String secretError = ProxyBridgeSecretResolver.validationError(bridgeSecret);
+        if (!secretError.isEmpty()) {
             List<PlayerDirectoryEntry> entries = listLocal();
-            lastStatus = "bridge fallback to local, shared secret is empty, count=" + entries.size();
+            lastStatus = "bridge fallback to local, " + secretError + ", count=" + entries.size();
             return entries;
         }
         if (primaryThreadChecker.getAsBoolean()) {
@@ -267,7 +269,8 @@ public final class DefaultPlayerDirectoryService implements PlayerDirectoryServi
                 @Override
                 public void run() {
                     try {
-                        if (!stopped && bridgeEnabled && !bridgeSecret.isEmpty()) {
+                        if (!stopped && bridgeEnabled
+                                && ProxyBridgeSecretResolver.validationError(bridgeSecret).isEmpty()) {
                             List<PlayerDirectoryEntry> entries = normalizeEntries(bridgeSource.list());
                             updateBridgeCache(entries);
                             lastStatus = "bridge refresh ok, endpoint=" + bridgeHost + ":" + bridgePort + ", count=" + entries.size();

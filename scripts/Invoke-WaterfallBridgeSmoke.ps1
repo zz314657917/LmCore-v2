@@ -22,7 +22,7 @@ param(
     [string[]]$BackendCellIds = @(),
     [string]$BcConnectHost = "localhost",
     [string]$Owner = "",
-    [string]$SharedSecret = "lmcore-test-cell-secret",
+    [string]$SharedSecret = "lmcore-test-cell-secret-32-bytes-minimum",
     [switch]$UseDevStackConfig,
     [string]$DevStackEnvPath = "F:/mcplugins/dev-stack/.env",
     [string[]]$ModernBotExtraModJars = @()

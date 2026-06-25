@@ -5,7 +5,10 @@ listener:
   # 建议只监听内网或本机，不要暴露到公网。
   host: "127.0.0.1"
   port: 19132
-  # 与所有后端服的 server.proxy-bridge.shared-secret 保持一致。
+  # 与所有后端服的 server.proxy-bridge shared secret 保持一致；至少 32 个 UTF-8 字节。
+  # 推荐使用 shared-secret-env 或 shared-secret-file；空值会阻止 bridge 绑定监听端口。
+  shared-secret-env: "LMCORE_BRIDGE_SECRET"
+  shared-secret-file: ""
   shared-secret: ""
   # 每个桥接连接的读超时，单位毫秒。
   socket-timeout-ms: 3000
@@ -33,7 +36,7 @@ server-groups:
 
 player-state-transfer-barrier:
   # 启用后，玩家转服前先要求源服保存并 prepare LmCore 玩家状态；失败会取消本次转服。
-  # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。
+  # 请求会用 listener bridge secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge bridge secret。
   enabled: true
   timeout-ms: 5000
   # 1.13+ 要求命名空间格式；Bukkit 1.12.2 仍要求最多 20 字符。后端 LmCore 配置必须保持一致。

@@ -15,7 +15,7 @@ last_verified: 2026-04-27
 - Bukkit 与 Waterfall 两端都部署同一轮构建产物。
 - 后端 `server.proxy-bridge.shared-secret` 和 Waterfall `listener.shared-secret` 都已配置，且不为空。
 - 后端 `player-state.proxy-transfer-barrier.channel` 与 Waterfall `player-state-transfer-barrier.channel` 完全一致，默认 `lmcore:ps`。
-- `/lmcore status` 不出现 `PROXY_BARRIER_DISABLED`、`PROXY_BARRIER_SECRET_EMPTY`、`PROXY_BARRIER_NOT_ACTIVE`。
+- `/lmcore status` 不出现 `PROXY_BARRIER_DISABLED`、`PROXY_BARRIER_SECRET_INVALID`、`PROXY_BARRIER_NOT_ACTIVE`。
 - `/lmcore status` 不长期出现 `SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS`。
 - `/lmcore playerstate schema` 输出三张协调表 `result=OK`；生产库升级前先备份。
 
@@ -42,7 +42,7 @@ Waterfall `plugins/LmCoreWaterfallBridge/config.yml`：
 
 ```yaml
 listener:
-  shared-secret: "same-secret-as-backend"
+  shared-secret: "same-secret-as-backend-at-least-32-bytes"
 
 player-state-transfer-barrier:
   enabled: true

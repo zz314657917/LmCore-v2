@@ -46,7 +46,7 @@ public final class RuntimeCompatibilityStatusTest {
         List<String> lines = RuntimeCompatibilityStatus.lines(
                 null,
                 "source=config, bridge-enabled=true, endpoint=127.0.0.1:19132, server-id=default, server-group=default, last-error=INVALID_CONFIG:secret missing",
-                "bridge fallback to local, shared secret is empty, count=1");
+                "bridge fallback to local, server.proxy-bridge shared secret is shorter than 32 UTF-8 bytes, count=1");
 
         String output = lines.toString();
         assertTrue(output.contains("Bukkit compatibility: unavailable"));

@@ -290,8 +290,8 @@ public final class LmCoreCommandTest {
                         0
                 ),
                 new TestBarrierStatus(Arrays.asList(
-                        "详细状态: disabled, shared secret is empty",
-                        "风险提示: PROXY_BARRIER_SECRET_EMPTY"
+                        "详细状态: disabled, server.proxy-bridge shared secret is shorter than 32 UTF-8 bytes",
+                        "风险提示: PROXY_BARRIER_SECRET_INVALID"
                 ))
         );
 
@@ -299,7 +299,7 @@ public final class LmCoreCommandTest {
 
         String output = messages.lines.toString();
         assertTrue(output.contains("玩家状态转服屏障"));
-        assertTrue(output.contains("PROXY_BARRIER_SECRET_EMPTY"));
+        assertTrue(output.contains("PROXY_BARRIER_SECRET_INVALID"));
     }
 
     @Test

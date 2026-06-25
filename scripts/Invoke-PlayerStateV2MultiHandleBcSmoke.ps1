@@ -13,7 +13,7 @@ param(
     [string]$TargetBackendId = 'cell-03',
     [string]$BcConnectHost = 'localhost',
     [string]$Owner = '',
-    [string]$SharedSecret = 'lmcore-test-cell-secret',
+    [string]$SharedSecret = 'lmcore-test-cell-secret-32-bytes-minimum',
     [string]$DevStackEnvPath = 'F:/mcplugins/dev-stack/.env',
     [string]$SkinWardrobeRepoPath = 'F:/mcplugins/SkinWardrobe',
     [string]$LMMasterLootRepoPath = 'F:/mcplugins/LMMasterLoot',

@@ -8,7 +8,7 @@ param(
     [switch]$KeepDeployment,
     [switch]$Json,
     [string]$Owner = "",
-    [string]$SharedSecret = "lmcore-test-cell-secret",
+    [string]$SharedSecret = "lmcore-test-cell-secret-32-bytes-minimum",
     [string]$BarrierChannel = "lmcore:ps",
     [switch]$UseDevStackConfig,
     [string]$DevStackEnvPath = "F:/mcplugins/dev-stack/.env",
@@ -1567,7 +1567,7 @@ try {
 
     $status = Invoke-DiagnosticCommand -Cell $cell -Command "lmcore status" `
         -RequiredContains @("enabled, channel=$BarrierChannel", "shared-secret=configured", "none") `
-        -ForbiddenContains @("PROXY_BARRIER_DISABLED", "PROXY_BARRIER_SECRET_EMPTY", "PROXY_BARRIER_NOT_ACTIVE", "SQL_TIMEOUT_DISABLED", "WORKER_QUEUE_NEAR_FULL", "OPEN_TRANSFER_OLDEST_MS")
+        -ForbiddenContains @("PROXY_BARRIER_DISABLED", "PROXY_BARRIER_SECRET_INVALID", "PROXY_BARRIER_NOT_ACTIVE", "SQL_TIMEOUT_DISABLED", "WORKER_QUEUE_NEAR_FULL", "OPEN_TRANSFER_OLDEST_MS")
     $schema = Invoke-DiagnosticCommand -Cell $cell -Command "lmcore playerstate schema" `
         -RequiredContains @("result=OK", "lmcore_player_state_session", "lmcore_player_state_revision", "lmcore_player_state_transfer") `
         -ForbiddenContains @("result=INVALID", "missing")

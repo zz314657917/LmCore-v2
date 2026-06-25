@@ -16,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class ProxyBridgeConfig {
+    public static final int MIN_SHARED_SECRET_BYTES = 32;
+
     private final String listenerHost;
     private final int listenerPort;
     private final String sharedSecret;
@@ -36,7 +38,7 @@ public final class ProxyBridgeConfig {
                              String transferBarrierChannel, String transferBarrierFailMessage) {
         this.listenerHost = listenerHost;
         this.listenerPort = listenerPort;
-        this.sharedSecret = sharedSecret;
+        this.sharedSecret = requireSharedSecret(sharedSecret);
         this.socketTimeoutMs = socketTimeoutMs;
         this.allowUniquePortFallback = allowUniquePortFallback;
         this.resolveHostnames = resolveHostnames;
@@ -55,7 +57,7 @@ public final class ProxyBridgeConfig {
         return new ProxyBridgeConfig(
                 defaultIfBlank(root.getString("listener.host", "127.0.0.1"), "127.0.0.1"),
                 normalizePort(root.getInt("listener.port", 19132), 19132),
-                trimToEmpty(root.getString("listener.shared-secret", "")),
+                resolveSharedSecret(root),
                 positive(root.getInt("listener.socket-timeout-ms", 3000), 3000),
                 root.getBoolean("matcher.allow-unique-port-fallback", true),
                 root.getBoolean("matcher.resolve-hostnames", true),
@@ -187,7 +189,7 @@ public final class ProxyBridgeConfig {
         String block = separator
                 + "player-state-transfer-barrier:" + separator
                 + "  # 启用后，玩家转服前先要求源服保存并 prepare LmCore 玩家状态；失败会取消本次转服。" + separator
-                + "  # 请求会用 listener.shared-secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge.shared-secret。" + separator
+                + "  # 请求会用 listener bridge secret 签名；后端 LmCore 必须配置相同的 server.proxy-bridge bridge secret。" + separator
                 + "  enabled: true" + separator
                 + "  timeout-ms: 5000" + separator
                 + "  # 1.13+ 要求命名空间格式；Bukkit 1.12.2 仍要求最多 20 字符。后端 LmCore 配置必须保持一致。" + separator
@@ -207,6 +209,55 @@ public final class ProxyBridgeConfig {
     private static String defaultIfBlank(String value, String fallback) {
         String normalized = trimToEmpty(value);
         return normalized.isEmpty() ? fallback : normalized;
+    }
+
+    private static String requireSharedSecret(String value) {
+        String normalized = trimToEmpty(value);
+        if (normalized.isEmpty()) {
+            throw new IllegalStateException("Bridge secret must not be empty");
+        }
+        if (normalized.getBytes(StandardCharsets.UTF_8).length < MIN_SHARED_SECRET_BYTES) {
+            throw new IllegalStateException("Bridge secret must be at least "
+                    + MIN_SHARED_SECRET_BYTES + " UTF-8 bytes");
+        }
+        return normalized;
+    }
+
+    private static String resolveSharedSecret(Configuration root) {
+        if (root == null) {
+            return "";
+        }
+        String envName = trimToEmpty(root.getString("listener.shared-secret-env", ""));
+        String fromEnv = readEnv(envName);
+        if (!fromEnv.isEmpty()) {
+            return fromEnv;
+        }
+
+        String filePath = trimToEmpty(root.getString("listener.shared-secret-file", ""));
+        String fromFile = readFile(filePath);
+        if (!fromFile.isEmpty()) {
+            return fromFile;
+        }
+
+        return trimToEmpty(root.getString("listener.shared-secret", ""));
+    }
+
+    private static String readEnv(String name) {
+        if (name.isEmpty()) {
+            return "";
+        }
+        return trimToEmpty(System.getenv(name));
+    }
+
+    private static String readFile(String path) {
+        if (path.isEmpty()) {
+            return "";
+        }
+        try {
+            return trimToEmpty(new String(Files.readAllBytes(new File(path).toPath()), StandardCharsets.UTF_8));
+        } catch (IOException exception) {
+            return "";
+        }
     }
 
     private static String trimToEmpty(String value) {

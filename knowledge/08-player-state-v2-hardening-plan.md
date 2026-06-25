@@ -21,7 +21,7 @@ V2 主链路已经从 `release then connect` 升级为 `source prepare + transfe
 
 目标：线上出问题时不用直接手改数据库，也不用靠猜日志。
 
-状态：核心诊断入口已实现，2026-04-26。已接入 `/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`；`/lmcore status` 的玩家状态区已输出 `SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS` 风险提示，并新增“玩家状态转服屏障”章节输出 barrier 详细状态和 `PROXY_BARRIER_DISABLED`、`PROXY_BARRIER_SECRET_EMPTY`、`PROXY_BARRIER_NOT_ACTIVE` 风险。
+状态：核心诊断入口已实现，2026-04-26。已接入 `/lmcore playerstate status <玩家|UUID>`、`/lmcore playerstate transfers <玩家|UUID> [数量]`、`/lmcore playerstate reaper run`；`/lmcore status` 的玩家状态区已输出 `SQL_TIMEOUT_DISABLED`、`WORKER_QUEUE_NEAR_FULL`、`OPEN_TRANSFER_OLDEST_MS` 风险提示，并新增“玩家状态转服屏障”章节输出 barrier 详细状态和 `PROXY_BARRIER_DISABLED`、`PROXY_BARRIER_SECRET_INVALID`、`PROXY_BARRIER_NOT_ACTIVE` 风险。
 
 建议实现：
 

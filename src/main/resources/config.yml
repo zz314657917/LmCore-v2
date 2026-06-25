@@ -18,7 +18,10 @@ server:
     # Waterfall 端桥接插件监听地址。
     host: "127.0.0.1"
     port: 19132
-    # 必须与 Waterfall 端一致。不要提交真实密钥。
+    # 必须与代理端 LmCoreWaterfallBridge 一致，至少 32 个 UTF-8 字节。
+    # 推荐使用 shared-secret-env 或 shared-secret-file；不要提交真实密钥。
+    shared-secret-env: "LMCORE_BRIDGE_SECRET"
+    shared-secret-file: ""
     shared-secret: ""
     connect-timeout-ms: 3000
     read-timeout-ms: 3000
@@ -180,7 +183,7 @@ player-state:
   disconnect-release-timeout-ms: 5000
   proxy-transfer-barrier:
     # 启用后，Waterfall 转服前会先要求源服 prepare 玩家状态并写入 transfer intent，失败则取消本次转服。
-    # 请求认证复用 server.proxy-bridge.shared-secret；为空时屏障会自动禁用。
+    # 请求认证复用 server.proxy-bridge bridge secret；为空或短于 32 个 UTF-8 字节时屏障会自动禁用。
     enabled: true
     timeout-ms: 5000
     # 1.13+ 要求命名空间格式；Bukkit 1.12.2 仍要求最多 20 字符。必须与 Waterfall/Lightfall 端一致。

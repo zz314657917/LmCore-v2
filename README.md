@@ -242,8 +242,10 @@ String serverId = LmCoreApi.serverId();
 
 1. 后端服继续安装 `LmCore`
 2. 代理端额外安装 `lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar`
-3. 两端配置相同的 `shared-secret`
+3. 两端配置同一个至少 32 个 UTF-8 字节的 bridge secret，推荐通过环境变量或只读密钥文件提供
 4. 后端服启用 `server.proxy-bridge.enabled: true`
+
+生产环境不要把真实 bridge secret 直接提交进普通 YAML。推荐两端同时设置 `LMCORE_BRIDGE_SECRET`，或把同一个随机密钥放入受限权限的只读文件并配置 `shared-secret-file`。如果曾使用空密钥或短密钥，修复后应立即轮换现有 bridge secret。
 
 后端服 `plugins/LmCore/config.yml` 示例：
 
@@ -255,7 +257,9 @@ server:
     enabled: true
     host: "127.0.0.1"
     port: 19132
-    shared-secret: "<shared-secret>"
+    shared-secret-env: "LMCORE_BRIDGE_SECRET"
+    shared-secret-file: ""
+    shared-secret: ""
     connect-timeout-ms: 3000
     read-timeout-ms: 3000
     refresh-interval-seconds: 60
@@ -276,7 +280,9 @@ player-state:
 listener:
   host: "127.0.0.1"
   port: 19132
-  shared-secret: "<shared-secret>"
+  shared-secret-env: "LMCORE_BRIDGE_SECRET"
+  shared-secret-file: ""
+  shared-secret: ""
   socket-timeout-ms: 3000
 
 matcher:
@@ -323,7 +329,8 @@ powershell -ExecutionPolicy Bypass -File "scripts/Invoke-WaterfallBridgeSmoke.ps
 ### 限制
 
 - 如果多个后端服共用同一端口，且主机名/IP 也无法区分，桥接会返回 `AMBIGUOUS`
-- `shared-secret` 不能为空，且桥接监听地址不应暴露到公网
+- bridge secret 不能为空，且必须至少 32 个 UTF-8 字节；代理端配置无效时会 fail-closed，不会绑定监听端口
+- 桥接监听地址不应暴露到公网；如果确需跨主机访问，必须配合主机防火墙、容器网络边界和密钥轮换策略
 
 ## 管理命令
 

@@ -12,6 +12,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -152,7 +153,7 @@ public final class ProxyIdentityBridgeServer {
     }
 
     private BridgeResolution resolve(BridgeRequest request) {
-        if (!config.getSharedSecret().equals(request.getSharedSecret())) {
+        if (!matchesSharedSecret(request.getSharedSecret())) {
             return BridgeResolution.failure("AUTH_FAILED", "shared secret mismatch");
         }
         if (request.getListenPort() <= 0 || request.getListenPort() > 65535) {
@@ -264,7 +265,7 @@ public final class ProxyIdentityBridgeServer {
     }
 
     private PlayerListResolution listPlayers(String sharedSecret) {
-        if (!config.getSharedSecret().equals(sharedSecret)) {
+        if (!matchesSharedSecret(sharedSecret)) {
             return PlayerListResolution.failure("AUTH_FAILED", "shared secret mismatch");
         }
 
@@ -321,6 +322,29 @@ public final class ProxyIdentityBridgeServer {
 
     private String normalize(String value) {
         return trimToEmpty(value).toLowerCase();
+    }
+
+    private boolean matchesSharedSecret(String candidate) {
+        return constantTimeEquals(bytes(config.getSharedSecret()), bytes(trimToEmpty(candidate)));
+    }
+
+    private boolean constantTimeEquals(byte[] expected, byte[] actual) {
+        if (expected == null) {
+            expected = new byte[0];
+        }
+        if (actual == null) {
+            actual = new byte[0];
+        }
+        int diff = expected.length ^ actual.length;
+        for (int i = 0; i < expected.length; i++) {
+            byte actualByte = i < actual.length ? actual[i] : 0;
+            diff |= expected[i] ^ actualByte;
+        }
+        return diff == 0;
+    }
+
+    private byte[] bytes(String value) {
+        return (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
     }
 
     private String trimToEmpty(String value) {

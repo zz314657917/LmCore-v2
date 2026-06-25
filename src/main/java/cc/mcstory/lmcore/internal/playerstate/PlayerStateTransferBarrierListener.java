@@ -2,6 +2,7 @@ package cc.mcstory.lmcore.internal.playerstate;
 
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
 import cc.mcstory.lmcore.api.ServerIdentityService;
+import cc.mcstory.lmcore.internal.server.ProxyBridgeSecretResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
@@ -43,7 +44,7 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
                 config == null ? null : config.getString("player-state.proxy-transfer-barrier.channel"),
                 PlayerStateTransferMessages.DEFAULT_CHANNEL
         );
-        sharedSecret = trimToEmpty(config == null ? null : config.getString("server.proxy-bridge.shared-secret"));
+        sharedSecret = ProxyBridgeSecretResolver.resolve(config);
         timeoutMillis = positiveInt(
                 config == null ? 5000 : config.getInt("player-state.proxy-transfer-barrier.timeout-ms", 5000),
                 5000
@@ -53,10 +54,11 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
             lastStatus = "disabled by config";
             return;
         }
-        if (sharedSecret.isEmpty()) {
+        String secretError = ProxyBridgeSecretResolver.validationError(sharedSecret);
+        if (!secretError.isEmpty()) {
             enabled = false;
-            lastStatus = "disabled, shared secret is empty";
-            logger.warning("LmCore player-state transfer barrier disabled: server.proxy-bridge.shared-secret is empty.");
+            lastStatus = "disabled, " + secretError;
+            logger.warning("LmCore player-state transfer barrier disabled: " + secretError + ".");
             return;
         }
         try {
@@ -207,8 +209,9 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
         if (!configuredEnabled) {
             return "PROXY_BARRIER_DISABLED";
         }
-        if (sharedSecret.isEmpty()) {
-            return "PROXY_BARRIER_SECRET_EMPTY";
+        String secretError = ProxyBridgeSecretResolver.validationError(sharedSecret);
+        if (!secretError.isEmpty()) {
+            return "PROXY_BARRIER_SECRET_INVALID";
         }
         if (!enabled) {
             return "PROXY_BARRIER_NOT_ACTIVE";

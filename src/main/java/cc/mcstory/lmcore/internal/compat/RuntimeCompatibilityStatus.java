@@ -181,7 +181,10 @@ public final class RuntimeCompatibilityStatus {
         if (lower.startsWith("local-only")) {
             return "disabled";
         }
-        if (lower.contains("shared secret is empty")) {
+        if (lower.contains("shared secret is empty")
+                || lower.contains("shared secret is shorter")
+                || lower.contains("secret is empty")
+                || lower.contains("secret is shorter")) {
             return "misconfigured";
         }
         if (lower.startsWith("bridge available")

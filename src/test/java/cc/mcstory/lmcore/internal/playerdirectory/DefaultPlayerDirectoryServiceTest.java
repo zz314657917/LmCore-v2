@@ -15,6 +15,8 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.assertEquals;
 
 public final class DefaultPlayerDirectoryServiceTest {
+    private static final String VALID_SECRET = "0123456789abcdef0123456789abcdef";
+
     @Test
     public void mainThreadListUsesCacheOrLocalFallbackAndRefreshesBridgeAsync() {
         final PlayerDirectoryEntry local = new PlayerDirectoryEntry(
@@ -58,7 +60,7 @@ public final class DefaultPlayerDirectoryServiceTest {
                 });
         YamlConfiguration config = new YamlConfiguration();
         config.set("server.proxy-bridge.enabled", true);
-        config.set("server.proxy-bridge.shared-secret", "secret");
+        config.set("server.proxy-bridge.shared-secret", VALID_SECRET);
         config.set("server.proxy-bridge.player-directory-cache-ttl-ms", 5000);
         service.reload(config);
 
@@ -151,7 +153,7 @@ public final class DefaultPlayerDirectoryServiceTest {
                 });
         YamlConfiguration config = new YamlConfiguration();
         config.set("server.proxy-bridge.enabled", true);
-        config.set("server.proxy-bridge.shared-secret", "secret");
+        config.set("server.proxy-bridge.shared-secret", VALID_SECRET);
         config.set("server.proxy-bridge.player-directory-cache-ttl-ms", 5000);
         service.reload(config);
 
@@ -163,6 +165,44 @@ public final class DefaultPlayerDirectoryServiceTest {
         pendingAsync.remove(0).run();
         assertEquals(1, bridgeCalls.get());
         assertEquals("remote-player", service.listOnlinePlayers().get(0).getPlayerName());
+    }
+
+    @Test
+    public void shortBridgeSecretFallsBackToLocalWithoutCallingBridge() {
+        final PlayerDirectoryEntry local = new PlayerDirectoryEntry(
+                UUID.fromString("00000000-0000-0000-0000-000000000401"),
+                "local-short-secret",
+                "local-server");
+        DefaultPlayerDirectoryService service = newService(
+                false,
+                new DefaultPlayerDirectoryService.DirectorySource() {
+                    @Override
+                    public List<PlayerDirectoryEntry> list() {
+                        return Collections.singletonList(local);
+                    }
+                },
+                new DefaultPlayerDirectoryService.DirectorySource() {
+                    @Override
+                    public List<PlayerDirectoryEntry> list() {
+                        throw new AssertionError("bridge source should not be called with an invalid secret");
+                    }
+                },
+                new DefaultPlayerDirectoryService.AsyncRunner() {
+                    @Override
+                    public void run(Runnable task) {
+                        throw new AssertionError("async runner should not be called");
+                    }
+                });
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("server.proxy-bridge.enabled", true);
+        config.set("server.proxy-bridge.shared-secret", "short");
+        service.reload(config);
+
+        List<PlayerDirectoryEntry> players = service.listOnlinePlayers();
+
+        assertEquals(1, players.size());
+        assertEquals("local-short-secret", players.get(0).getPlayerName());
+        assertEquals(true, service.statusMessage().contains("shorter than"));
     }
 
     private DefaultPlayerDirectoryService newService(boolean primaryThread,

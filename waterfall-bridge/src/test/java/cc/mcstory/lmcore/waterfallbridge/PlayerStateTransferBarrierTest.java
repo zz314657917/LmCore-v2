@@ -6,10 +6,10 @@ import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
-import java.io.IOException;
 import java.util.Collections;
 import java.util.UUID;
 
@@ -19,6 +19,8 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public final class PlayerStateTransferBarrierTest {
+    private static final String SHARED_SECRET = "0123456789abcdef0123456789abcdef";
+
     @Test
     public void shouldInterceptOnlyRealCrossServerTransfers() {
         PlayerStateTransferBarrier barrier = new PlayerStateTransferBarrier(null, config());
@@ -98,7 +100,7 @@ public final class PlayerStateTransferBarrierTest {
                 "survival-1",
                 "survival-2",
                 5000,
-                "secret"
+                SHARED_SECRET
         ).length > 0);
     }
 
@@ -111,7 +113,7 @@ public final class PlayerStateTransferBarrierTest {
                 "survival-1",
                 "survival-2",
                 5000,
-                "secret"
+                SHARED_SECRET
         );
 
         DataInputStream input = new DataInputStream(new ByteArrayInputStream(payload));
@@ -139,7 +141,7 @@ public final class PlayerStateTransferBarrierTest {
         return new ProxyBridgeConfig(
                 "127.0.0.1",
                 19132,
-                "secret",
+                SHARED_SECRET,
                 3000,
                 true,
                 true,
@@ -180,4 +182,5 @@ public final class PlayerStateTransferBarrierTest {
                 }
         );
     }
+
 }

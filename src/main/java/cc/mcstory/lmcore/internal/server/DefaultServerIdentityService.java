@@ -68,7 +68,7 @@ public final class DefaultServerIdentityService implements ServerIdentityService
         bridgeEnabled = config.getBoolean("server.proxy-bridge.enabled", false);
         bridgeHost = defaultIfBlank(config.getString("server.proxy-bridge.host"), "127.0.0.1");
         bridgePort = normalizePort(config.getInt("server.proxy-bridge.port", 19132), 19132);
-        bridgeSecret = trimToEmpty(config.getString("server.proxy-bridge.shared-secret"));
+        bridgeSecret = ProxyBridgeSecretResolver.resolve(config);
         connectTimeoutMs = positiveInt(config.getInt("server.proxy-bridge.connect-timeout-ms", 3000), 3000);
         readTimeoutMs = positiveInt(config.getInt("server.proxy-bridge.read-timeout-ms", 3000), 3000);
         refreshIntervalTicks = positiveTicks(config.getLong("server.proxy-bridge.refresh-interval-seconds", 60L) * 20L, 1200L);
@@ -191,8 +191,9 @@ public final class DefaultServerIdentityService implements ServerIdentityService
     }
 
     private BridgeResponse resolveFromBridge() {
-        if (isBlank(bridgeSecret)) {
-            return BridgeResponse.failure("INVALID_CONFIG", "server.proxy-bridge.shared-secret is empty");
+        String secretError = ProxyBridgeSecretResolver.validationError(bridgeSecret);
+        if (!secretError.isEmpty()) {
+            return BridgeResponse.failure("INVALID_CONFIG", secretError);
         }
 
         Set<String> candidates = collectAddressCandidates();
