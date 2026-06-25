@@ -56,6 +56,43 @@ public final class DefaultExpressionServiceTest {
     }
 
     @Test
+    public void numericProvidersRejectNonFiniteInputsAndResults() {
+        DefaultExpressionService service = expressionService(new RecordingEconomy());
+        String[] expressions = new String[]{
+                "{min:NaN:1}",
+                "{max:Infinity:1}",
+                "{randomDouble:1.0E309:2}",
+                "{randomDouble:-1.7976931348623157E308:1.7976931348623157E308}",
+                "{weight:1.0E309:1}",
+                "{formula:huge * 2}"
+        };
+        ExpressionContext context = ExpressionContext.builder()
+                .value("huge", String.valueOf(Double.MAX_VALUE))
+                .build();
+
+        for (String expression : expressions) {
+            ExpressionResult result = service.evaluate(context, expression);
+
+            assertFalse("expression should be rejected: " + expression, result.isSuccess());
+            assertTrue("message should mention non-finite number: " + expression,
+                    result.getMessage().contains("finite"));
+        }
+    }
+
+    @Test
+    public void balanceRejectsNonFiniteEconomyValues() {
+        RecordingEconomy economy = new RecordingEconomy();
+        economy.balance = Double.POSITIVE_INFINITY;
+        DefaultExpressionService service = expressionService(economy);
+        ExpressionContext context = ExpressionContext.builder().playerId(PLAYER_ID).build();
+
+        ExpressionResult result = service.evaluate(context, "{balance:vault}");
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getMessage().contains("finite"));
+    }
+
+    @Test
     public void nestedExpressionRespectsMaxDepth() {
         DefaultExpressionService service = expressionService(new RecordingEconomy());
         service.configure(true, 0, 4096);

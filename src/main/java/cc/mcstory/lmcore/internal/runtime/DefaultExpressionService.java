@@ -250,7 +250,11 @@ public final class DefaultExpressionService implements ExpressionService {
                 if (max < min) {
                     return ExpressionResult.failure("randomDouble:" + rawInput, "randomDouble max is smaller than min");
                 }
-                return ExpressionResult.success("randomDouble:" + rawInput, formatNumber(min + (random.nextDouble() * (max - min))));
+                double range = max - min;
+                if (!Double.isFinite(range)) {
+                    return ExpressionResult.failure("randomDouble:" + rawInput, "randomDouble range is not finite");
+                }
+                return ExpressionResult.success("randomDouble:" + rawInput, formatNumber(min + (random.nextDouble() * range)));
             }
         });
         registerProvider(new ValueProvider() {
@@ -274,6 +278,9 @@ public final class DefaultExpressionService implements ExpressionService {
                     }
                     weights.add(Double.valueOf(weight));
                     total += weight;
+                    if (!Double.isFinite(total)) {
+                        return ExpressionResult.failure("weight:" + rawInput, "total weight is not finite");
+                    }
                 }
                 if (total <= 0.0D) {
                     return ExpressionResult.failure("weight:" + rawInput, "total weight must be positive");
@@ -282,6 +289,9 @@ public final class DefaultExpressionService implements ExpressionService {
                 double cursor = 0.0D;
                 for (int i = 0; i < weights.size(); i++) {
                     cursor += weights.get(i).doubleValue();
+                    if (!Double.isFinite(cursor)) {
+                        return ExpressionResult.failure("weight:" + rawInput, "weight cursor is not finite");
+                    }
                     if (roll < cursor) {
                         return ExpressionResult.success("weight:" + rawInput, String.valueOf(i + 1));
                     }
@@ -448,11 +458,16 @@ public final class DefaultExpressionService implements ExpressionService {
     }
 
     private double parseDouble(String value, String label) {
+        double parsed;
         try {
-            return Double.parseDouble(value.trim());
+            parsed = Double.parseDouble(value.trim());
         } catch (Exception exception) {
             throw new IllegalArgumentException(label + " is not numeric: " + value);
         }
+        if (!Double.isFinite(parsed)) {
+            throw new IllegalArgumentException(label + " is not finite: " + value);
+        }
+        return parsed;
     }
 
     private int parseInt(String value, String label) {
@@ -464,6 +479,9 @@ public final class DefaultExpressionService implements ExpressionService {
     }
 
     private String formatNumber(double value) {
+        if (!Double.isFinite(value)) {
+            throw new IllegalArgumentException("number is not finite");
+        }
         if (Math.rint(value) == value) {
             return String.valueOf((long) value);
         }
