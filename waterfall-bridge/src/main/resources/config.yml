@@ -12,12 +12,21 @@ listener:
   shared-secret: ""
   # 每个桥接连接的读超时，单位毫秒。
   socket-timeout-ms: 3000
+  # accept 线程只负责接收连接；请求交给有界 worker 池处理，避免慢连接阻塞后续请求。
+  worker-threads: 4
+  worker-queue-size: 32
+  # 单个请求从接收后到处理完成的总 deadline，单位毫秒。
+  request-deadline-ms: 3000
+  # 单个请求最大读取字节数，以及 UTF 字段最大字符数。
+  max-request-bytes: 8192
+  max-string-length: 256
+  max-address-candidates: 32
 
 matcher:
-  # 当多个子服端口不同但主机名无法匹配时，是否允许“唯一端口”直接判定。
-  allow-unique-port-fallback: true
-  # 是否把代理端 servers 节点里的主机名解析成 IP 再做匹配。
-  resolve-hostnames: true
+  # 当多个子服端口不同但主机名无法匹配时，是否允许“唯一端口”直接判定。安全默认关闭。
+  allow-unique-port-fallback: false
+  # 是否把代理端 servers 节点里的主机名解析成 IP 再做匹配。安全默认关闭，避免客户端输入触发 DNS 放大。
+  resolve-hostnames: false
 
 server-groups:
   # 没有显式配置分组的子服会回退到该值；留空则回退到子服名。

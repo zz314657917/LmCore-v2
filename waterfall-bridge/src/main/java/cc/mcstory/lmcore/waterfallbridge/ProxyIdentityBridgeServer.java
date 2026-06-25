@@ -5,7 +5,9 @@ import net.md_5.bungee.api.connection.ProxiedPlayer;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -13,6 +15,14 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -34,6 +44,8 @@ public final class ProxyIdentityBridgeServer {
     private volatile boolean running;
     private volatile ServerSocket serverSocket;
     private volatile Thread acceptThread;
+    private volatile ExecutorService workers;
+    private final AtomicLong rejectedRequests = new AtomicLong();
 
     public ProxyIdentityBridgeServer(LmCoreWaterfallBridgePlugin plugin, ProxyBridgeConfig config) {
         this.plugin = plugin;
@@ -44,8 +56,15 @@ public final class ProxyIdentityBridgeServer {
         if (running) {
             return;
         }
+        ExecutorService workerPool = newWorkerPool();
         ServerSocket socket = new ServerSocket();
-        socket.bind(new InetSocketAddress(config.getListenerHost(), config.getListenerPort()));
+        try {
+            socket.bind(new InetSocketAddress(config.getListenerHost(), config.getListenerPort()));
+        } catch (IOException exception) {
+            workerPool.shutdownNow();
+            throw exception;
+        }
+        workers = workerPool;
         serverSocket = socket;
         running = true;
 
@@ -75,13 +94,32 @@ public final class ProxyIdentityBridgeServer {
         if (thread != null) {
             thread.interrupt();
         }
+        ExecutorService workerPool = workers;
+        workers = null;
+        if (workerPool != null) {
+            workerPool.shutdownNow();
+        }
     }
 
     private void acceptLoop() {
         while (running) {
             try {
-                Socket client = serverSocket.accept();
-                handle(client);
+                final Socket client = serverSocket.accept();
+                ExecutorService workerPool = workers;
+                if (workerPool == null) {
+                    closeQuietly(client);
+                    continue;
+                }
+                try {
+                    workerPool.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            handle(client);
+                        }
+                    });
+                } catch (RejectedExecutionException exception) {
+                    rejectOverloaded(client);
+                }
             } catch (SocketException e) {
                 if (running) {
                     plugin.getLogger().log(Level.WARNING, "LmCoreWaterfallBridge 监听异常。", e);
@@ -97,10 +135,16 @@ public final class ProxyIdentityBridgeServer {
 
     private void handle(Socket client) {
         try {
-            client.setSoTimeout(config.getSocketTimeoutMs());
-            DataInputStream in = new DataInputStream(client.getInputStream());
+            client.setSoTimeout(Math.min(config.getSocketTimeoutMs(), config.getRequestDeadlineMs()));
+            RequestInputStream limited = new RequestInputStream(
+                    client.getInputStream(),
+                    config.getMaxRequestBytes(),
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(config.getRequestDeadlineMs())
+            );
+            DataInputStream in = new DataInputStream(limited);
             DataOutputStream out = new DataOutputStream(client.getOutputStream());
 
+            limited.checkDeadline();
             int magic = in.readInt();
             if (magic != PROTOCOL_MAGIC) {
                 writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unexpected protocol magic"));
@@ -113,13 +157,13 @@ public final class ProxyIdentityBridgeServer {
             }
             byte operation = in.readByte();
             if (operation == OP_RESOLVE_SERVER) {
-                BridgeRequest request = readRequest(in);
+                BridgeRequest request = readRequest(in, limited);
                 BridgeResolution resolution = resolve(request);
                 writeResponse(out, resolution);
                 return;
             }
             if (operation == OP_LIST_PLAYERS) {
-                String sharedSecret = trimToEmpty(in.readUTF());
+                String sharedSecret = trimToEmpty(readUtf(in, limited, "shared secret"));
                 writePlayersResponse(out, listPlayers(sharedSecret));
                 return;
             }
@@ -127,29 +171,36 @@ public final class ProxyIdentityBridgeServer {
         } catch (Exception e) {
             plugin.getLogger().log(Level.WARNING, "LmCoreWaterfallBridge 处理请求失败。", e);
         } finally {
-            try {
-                client.close();
-            } catch (IOException ignored) {
-            }
+            closeQuietly(client);
         }
     }
 
-    private BridgeRequest readRequest(DataInputStream in) throws IOException {
-        String sharedSecret = trimToEmpty(in.readUTF());
+    private BridgeRequest readRequest(DataInputStream in, RequestInputStream limited) throws IOException {
+        String sharedSecret = trimToEmpty(readUtf(in, limited, "shared secret"));
         int listenPort = in.readInt();
-        String explicitHost = trimToEmpty(in.readUTF());
+        String explicitHost = trimToEmpty(readUtf(in, limited, "explicit host"));
         int size = in.readInt();
-        if (size < 0 || size > 128) {
+        if (size < 0 || size > config.getMaxAddressCandidates()) {
             throw new IOException("invalid address candidate size: " + size);
         }
         Set<String> candidates = new LinkedHashSet<String>();
         for (int i = 0; i < size; i++) {
-            String candidate = normalize(in.readUTF());
+            String candidate = normalize(readUtf(in, limited, "address candidate"));
             if (!candidate.isEmpty()) {
                 candidates.add(candidate);
             }
         }
         return new BridgeRequest(sharedSecret, listenPort, explicitHost, candidates);
+    }
+
+    private String readUtf(DataInputStream in, RequestInputStream limited, String label) throws IOException {
+        limited.checkDeadline();
+        String value = in.readUTF();
+        limited.checkDeadline();
+        if (value.length() > config.getMaxStringLength()) {
+            throw new IOException(label + " is too long");
+        }
+        return value;
     }
 
     private BridgeResolution resolve(BridgeRequest request) {
@@ -247,6 +298,46 @@ public final class ProxyIdentityBridgeServer {
         } catch (Exception ignored) {
         }
         return values;
+    }
+
+    private ExecutorService newWorkerPool() {
+        return new ThreadPoolExecutor(
+                config.getWorkerThreads(),
+                config.getWorkerThreads(),
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(config.getWorkerQueueSize()),
+                new ThreadFactory() {
+                    private final AtomicInteger index = new AtomicInteger();
+
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable,
+                                "LmCore-WaterfallBridge-Worker-" + index.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+    }
+
+    private void rejectOverloaded(Socket client) {
+        closeQuietly(client);
+        long count = rejectedRequests.incrementAndGet();
+        if (count == 1L || count % 100L == 0L) {
+            plugin.getLogger().warning("LmCoreWaterfallBridge worker queue overloaded, rejected requests=" + count);
+        }
+    }
+
+    private void closeQuietly(Socket client) {
+        if (client == null) {
+            return;
+        }
+        try {
+            client.close();
+        } catch (IOException ignored) {
+        }
     }
 
     private InetSocketAddress toInetSocketAddress(SocketAddress socketAddress) {
@@ -349,6 +440,53 @@ public final class ProxyIdentityBridgeServer {
 
     private String trimToEmpty(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    static final class RequestInputStream extends FilterInputStream {
+        private final int maxBytes;
+        private final long deadlineNanos;
+        private int bytesRead;
+
+        RequestInputStream(InputStream in, int maxBytes, long deadlineNanos) {
+            super(in);
+            this.maxBytes = Math.max(1, maxBytes);
+            this.deadlineNanos = deadlineNanos;
+        }
+
+        @Override
+        public int read() throws IOException {
+            checkDeadline();
+            int value = super.read();
+            if (value >= 0) {
+                addBytes(1);
+            }
+            checkDeadline();
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            checkDeadline();
+            int count = super.read(buffer, offset, length);
+            if (count > 0) {
+                addBytes(count);
+            }
+            checkDeadline();
+            return count;
+        }
+
+        void checkDeadline() throws IOException {
+            if (System.nanoTime() > deadlineNanos) {
+                throw new IOException("request deadline exceeded");
+            }
+        }
+
+        private void addBytes(int count) throws IOException {
+            bytesRead += count;
+            if (bytesRead > maxBytes) {
+                throw new IOException("request frame is too large");
+            }
+        }
     }
 
     private static final class BridgeRequest {

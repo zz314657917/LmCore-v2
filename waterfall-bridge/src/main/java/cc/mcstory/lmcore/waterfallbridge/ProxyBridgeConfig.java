@@ -17,11 +17,23 @@ import java.util.Map;
 
 public final class ProxyBridgeConfig {
     public static final int MIN_SHARED_SECRET_BYTES = 32;
+    public static final int DEFAULT_WORKER_THREADS = 4;
+    public static final int DEFAULT_WORKER_QUEUE_SIZE = 32;
+    public static final int DEFAULT_REQUEST_DEADLINE_MS = 3000;
+    public static final int DEFAULT_MAX_REQUEST_BYTES = 8192;
+    public static final int DEFAULT_MAX_STRING_LENGTH = 256;
+    public static final int DEFAULT_MAX_ADDRESS_CANDIDATES = 32;
 
     private final String listenerHost;
     private final int listenerPort;
     private final String sharedSecret;
     private final int socketTimeoutMs;
+    private final int workerThreads;
+    private final int workerQueueSize;
+    private final int requestDeadlineMs;
+    private final int maxRequestBytes;
+    private final int maxStringLength;
+    private final int maxAddressCandidates;
     private final boolean allowUniquePortFallback;
     private final boolean resolveHostnames;
     private final String defaultServerGroup;
@@ -36,10 +48,34 @@ public final class ProxyBridgeConfig {
                              String defaultServerGroup, Map<String, String> serverGroups,
                              boolean transferBarrierEnabled, int transferBarrierTimeoutMs,
                              String transferBarrierChannel, String transferBarrierFailMessage) {
+        this(listenerHost, listenerPort, sharedSecret, socketTimeoutMs,
+                DEFAULT_WORKER_THREADS, DEFAULT_WORKER_QUEUE_SIZE,
+                DEFAULT_REQUEST_DEADLINE_MS, DEFAULT_MAX_REQUEST_BYTES,
+                DEFAULT_MAX_STRING_LENGTH, DEFAULT_MAX_ADDRESS_CANDIDATES,
+                allowUniquePortFallback, resolveHostnames,
+                defaultServerGroup, serverGroups,
+                transferBarrierEnabled, transferBarrierTimeoutMs,
+                transferBarrierChannel, transferBarrierFailMessage);
+    }
+
+    public ProxyBridgeConfig(String listenerHost, int listenerPort, String sharedSecret, int socketTimeoutMs,
+                             int workerThreads, int workerQueueSize,
+                             int requestDeadlineMs, int maxRequestBytes,
+                             int maxStringLength, int maxAddressCandidates,
+                             boolean allowUniquePortFallback, boolean resolveHostnames,
+                             String defaultServerGroup, Map<String, String> serverGroups,
+                             boolean transferBarrierEnabled, int transferBarrierTimeoutMs,
+                             String transferBarrierChannel, String transferBarrierFailMessage) {
         this.listenerHost = listenerHost;
         this.listenerPort = listenerPort;
         this.sharedSecret = requireSharedSecret(sharedSecret);
-        this.socketTimeoutMs = socketTimeoutMs;
+        this.socketTimeoutMs = positive(socketTimeoutMs, DEFAULT_REQUEST_DEADLINE_MS);
+        this.workerThreads = positive(workerThreads, DEFAULT_WORKER_THREADS);
+        this.workerQueueSize = positive(workerQueueSize, DEFAULT_WORKER_QUEUE_SIZE);
+        this.requestDeadlineMs = positive(requestDeadlineMs, DEFAULT_REQUEST_DEADLINE_MS);
+        this.maxRequestBytes = positive(maxRequestBytes, DEFAULT_MAX_REQUEST_BYTES);
+        this.maxStringLength = positive(maxStringLength, DEFAULT_MAX_STRING_LENGTH);
+        this.maxAddressCandidates = positive(maxAddressCandidates, DEFAULT_MAX_ADDRESS_CANDIDATES);
         this.allowUniquePortFallback = allowUniquePortFallback;
         this.resolveHostnames = resolveHostnames;
         this.defaultServerGroup = trimToEmpty(defaultServerGroup);
@@ -59,8 +95,14 @@ public final class ProxyBridgeConfig {
                 normalizePort(root.getInt("listener.port", 19132), 19132),
                 resolveSharedSecret(root),
                 positive(root.getInt("listener.socket-timeout-ms", 3000), 3000),
-                root.getBoolean("matcher.allow-unique-port-fallback", true),
-                root.getBoolean("matcher.resolve-hostnames", true),
+                positive(root.getInt("listener.worker-threads", DEFAULT_WORKER_THREADS), DEFAULT_WORKER_THREADS),
+                positive(root.getInt("listener.worker-queue-size", DEFAULT_WORKER_QUEUE_SIZE), DEFAULT_WORKER_QUEUE_SIZE),
+                positive(root.getInt("listener.request-deadline-ms", DEFAULT_REQUEST_DEADLINE_MS), DEFAULT_REQUEST_DEADLINE_MS),
+                positive(root.getInt("listener.max-request-bytes", DEFAULT_MAX_REQUEST_BYTES), DEFAULT_MAX_REQUEST_BYTES),
+                positive(root.getInt("listener.max-string-length", DEFAULT_MAX_STRING_LENGTH), DEFAULT_MAX_STRING_LENGTH),
+                positive(root.getInt("listener.max-address-candidates", DEFAULT_MAX_ADDRESS_CANDIDATES), DEFAULT_MAX_ADDRESS_CANDIDATES),
+                root.getBoolean("matcher.allow-unique-port-fallback", false),
+                root.getBoolean("matcher.resolve-hostnames", false),
                 root.getString("server-groups.default", ""),
                 loadServerGroups(root),
                 root.getBoolean("player-state-transfer-barrier.enabled", true),
@@ -84,6 +126,30 @@ public final class ProxyBridgeConfig {
 
     public int getSocketTimeoutMs() {
         return socketTimeoutMs;
+    }
+
+    public int getWorkerThreads() {
+        return workerThreads;
+    }
+
+    public int getWorkerQueueSize() {
+        return workerQueueSize;
+    }
+
+    public int getRequestDeadlineMs() {
+        return requestDeadlineMs;
+    }
+
+    public int getMaxRequestBytes() {
+        return maxRequestBytes;
+    }
+
+    public int getMaxStringLength() {
+        return maxStringLength;
+    }
+
+    public int getMaxAddressCandidates() {
+        return maxAddressCandidates;
     }
 
     public boolean isAllowUniquePortFallback() {
