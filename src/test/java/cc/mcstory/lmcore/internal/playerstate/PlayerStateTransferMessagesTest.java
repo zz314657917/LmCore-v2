@@ -78,12 +78,29 @@ public final class PlayerStateTransferMessagesTest {
                 "00000000-0000-0000-0000-000000000123",
                 true,
                 "OK",
-                "released"
+                "released",
+                "secret"
         );
 
         assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.length() <= 20);
         assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.contains(":"));
         assertTrue(response.length > 0);
+    }
+
+    @Test
+    public void resultSignatureMatchesCrossModuleTestVector() throws Exception {
+        assertEquals(
+                "109c00612e6f026687cdd7cf37cc10f60de1501e7859d5320d8978694c6379fc",
+                PlayerStateTransferMessages.prepareResultAuthToken(
+                        "0123456789abcdef0123456789abcdef",
+                        "request-1",
+                        "00000000-0000-0000-0000-000000000123",
+                        true,
+                        "OK",
+                        "released",
+                        123456789L
+                )
+        );
     }
 
     private byte[] writePrepareRequest(String signingSecret) throws Exception {

@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -13,7 +14,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class PlayerStateTransferMessages {
     static final String DEFAULT_CHANNEL = "lmcore:ps";
     static final int MAGIC = 0x4C4D5053;
-    static final byte VERSION = 2;
+    static final byte VERSION = 3;
     static final String OP_PREPARE_TRANSFER = "prepare-transfer";
     static final String OP_PREPARE_TRANSFER_INTENT = "prepare-transfer-intent";
     static final String OP_PREPARE_TRANSFER_RESULT = "prepare-transfer-result";
@@ -68,7 +69,11 @@ final class PlayerStateTransferMessages {
         return bytes.toByteArray();
     }
 
-    static PrepareTransferResult readPrepareResult(byte[] payload) throws IOException {
+    static PrepareTransferResult readPrepareResult(byte[] payload, String sharedSecret) throws IOException {
+        String normalizedSecret = trimToEmpty(sharedSecret);
+        if (normalizedSecret.isEmpty()) {
+            throw new IOException("transfer shared secret is empty");
+        }
         DataInputStream input = new DataInputStream(new ByteArrayInputStream(payload));
         int magic = input.readInt();
         if (magic != MAGIC) {
@@ -82,21 +87,39 @@ final class PlayerStateTransferMessages {
         if (!OP_PREPARE_TRANSFER_RESULT.equals(operation)) {
             throw new IOException("unsupported transfer message operation " + operation);
         }
-        return new PrepareTransferResult(
-                input.readUTF(),
-                input.readUTF(),
-                input.readBoolean(),
-                input.readUTF(),
-                input.readUTF(),
-                input.readLong()
+        String requestId = input.readUTF();
+        String playerUuid = input.readUTF();
+        boolean success = input.readBoolean();
+        String code = input.readUTF();
+        String message = input.readUTF();
+        long completedAt = input.readLong();
+        String signature = input.readUTF();
+        String expected = prepareResultAuthToken(
+                normalizedSecret,
+                requestId,
+                playerUuid,
+                success,
+                code,
+                message,
+                completedAt
         );
+        if (!MessageDigest.isEqual(bytes(signature), bytes(expected))) {
+            throw new IOException("invalid transfer result signature");
+        }
+        return new PrepareTransferResult(requestId, playerUuid, success, code, message, completedAt);
     }
 
     static byte[] writePrepareResult(String requestId,
                                      String playerUuid,
                                      boolean success,
                                      String code,
-                                     String message) throws IOException {
+                                     String message,
+                                     String sharedSecret) throws IOException {
+        String normalizedSecret = trimToEmpty(sharedSecret);
+        if (normalizedSecret.isEmpty()) {
+            throw new IOException("transfer shared secret is empty");
+        }
+        long completedAt = System.currentTimeMillis();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(bytes);
         output.writeInt(MAGIC);
@@ -107,7 +130,16 @@ final class PlayerStateTransferMessages {
         output.writeBoolean(success);
         output.writeUTF(nullToEmpty(code));
         output.writeUTF(nullToEmpty(message));
-        output.writeLong(System.currentTimeMillis());
+        output.writeLong(completedAt);
+        output.writeUTF(prepareResultAuthToken(
+                normalizedSecret,
+                requestId,
+                playerUuid,
+                success,
+                code,
+                message,
+                completedAt
+        ));
         output.flush();
         return bytes.toByteArray();
     }
@@ -147,6 +179,32 @@ final class PlayerStateTransferMessages {
             return hex(mac.doFinal());
         } catch (Exception exception) {
             IOException ioException = new IOException("failed to sign transfer intent request");
+            ioException.initCause(exception);
+            throw ioException;
+        }
+    }
+
+    static String prepareResultAuthToken(String sharedSecret,
+                                         String requestId,
+                                         String playerUuid,
+                                         boolean success,
+                                         String code,
+                                         String message,
+                                         long completedAt) throws IOException {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(bytes(sharedSecret), "HmacSHA256"));
+            update(mac, String.valueOf(VERSION));
+            update(mac, OP_PREPARE_TRANSFER_RESULT);
+            update(mac, requestId);
+            update(mac, playerUuid);
+            update(mac, String.valueOf(success));
+            update(mac, code);
+            update(mac, message);
+            update(mac, String.valueOf(completedAt));
+            return hex(mac.doFinal());
+        } catch (Exception exception) {
+            IOException ioException = new IOException("failed to sign transfer result");
             ioException.initCause(exception);
             throw ioException;
         }

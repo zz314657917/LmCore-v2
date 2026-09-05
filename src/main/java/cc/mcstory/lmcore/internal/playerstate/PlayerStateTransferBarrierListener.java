@@ -169,7 +169,8 @@ public final class PlayerStateTransferBarrierListener implements PluginMessageLi
                             request.playerUuid(),
                             success,
                             code,
-                            message
+                            message,
+                            sharedSecret
                     );
                     player.sendPluginMessage(plugin, channel, response);
                 } catch (Exception exception) {

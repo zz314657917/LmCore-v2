@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class PlayerStateTransferMessages {
     static final String DEFAULT_CHANNEL = "lmcore:ps";
     static final int MAGIC = 0x4C4D5053;
-    static final byte VERSION = 2;
+    static final byte VERSION = 3;
     static final String OP_PREPARE_TRANSFER = "prepare-transfer";
     static final String OP_PREPARE_TRANSFER_INTENT = "prepare-transfer-intent";
     static final String OP_PREPARE_TRANSFER_RESULT = "prepare-transfer-result";
@@ -128,7 +128,13 @@ final class PlayerStateTransferMessages {
                                      String playerUuid,
                                      boolean success,
                                      String code,
-                                     String message) throws IOException {
+                                     String message,
+                                     String sharedSecret) throws IOException {
+        String normalizedSecret = trimToEmpty(sharedSecret);
+        if (normalizedSecret.isEmpty()) {
+            throw new IOException("transfer shared secret is empty");
+        }
+        long completedAt = System.currentTimeMillis();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(bytes);
         output.writeInt(MAGIC);
@@ -139,7 +145,16 @@ final class PlayerStateTransferMessages {
         output.writeBoolean(success);
         output.writeUTF(nullToEmpty(code));
         output.writeUTF(nullToEmpty(message));
-        output.writeLong(System.currentTimeMillis());
+        output.writeLong(completedAt);
+        output.writeUTF(prepareResultAuthToken(
+                normalizedSecret,
+                requestId,
+                playerUuid,
+                success,
+                code,
+                message,
+                completedAt
+        ));
         output.flush();
         return bytes.toByteArray();
     }
@@ -205,6 +220,32 @@ final class PlayerStateTransferMessages {
             return hex(mac.doFinal());
         } catch (Exception exception) {
             IOException ioException = new IOException("failed to sign transfer intent request");
+            ioException.initCause(exception);
+            throw ioException;
+        }
+    }
+
+    static String prepareResultAuthToken(String sharedSecret,
+                                         String requestId,
+                                         String playerUuid,
+                                         boolean success,
+                                         String code,
+                                         String message,
+                                         long completedAt) throws IOException {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(bytes(sharedSecret), "HmacSHA256"));
+            update(mac, String.valueOf(VERSION));
+            update(mac, OP_PREPARE_TRANSFER_RESULT);
+            update(mac, requestId);
+            update(mac, playerUuid);
+            update(mac, String.valueOf(success));
+            update(mac, code);
+            update(mac, message);
+            update(mac, String.valueOf(completedAt));
+            return hex(mac.doFinal());
+        } catch (Exception exception) {
+            IOException ioException = new IOException("failed to sign transfer result");
             ioException.initCause(exception);
             throw ioException;
         }

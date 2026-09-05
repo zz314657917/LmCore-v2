@@ -87,7 +87,7 @@ public final class PlayerStateTransferBarrier implements Listener {
         event.setCancelled(true);
         try {
             PlayerStateTransferMessages.PrepareTransferResult result =
-                    PlayerStateTransferMessages.readPrepareResult(event.getData());
+                    PlayerStateTransferMessages.readPrepareResult(event.getData(), config.getSharedSecret());
             PendingTransfer pending = pendingTransfers.get(result.requestId());
             if (pending == null) {
                 return;

@@ -205,7 +205,11 @@ public final class DefaultPlayerDirectoryService implements PlayerDirectoryServi
             socket.setSoTimeout(readTimeoutMs);
 
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            ProxyBridgeProtocol.writeListPlayersRequest(out, defaultIfBlank(serverIdentity.serverId(), "default"), bridgeSecret);
+            ProxyBridgeProtocol.RequestContext request = ProxyBridgeProtocol.writeListPlayersRequestWithContext(
+                    out,
+                    defaultIfBlank(serverIdentity.serverId(), "default"),
+                    bridgeSecret
+            );
             out.flush();
 
             DataInputStream in = new DataInputStream(socket.getInputStream());
@@ -217,23 +221,47 @@ public final class DefaultPlayerDirectoryService implements PlayerDirectoryServi
             if (version != ProxyBridgeProtocol.VERSION) {
                 throw new IOException("unsupported protocol version " + version);
             }
+            byte operation = in.readByte();
+            String nonce = in.readUTF();
+            if (operation != request.operation() || !request.nonce().equals(nonce)) {
+                throw new IOException("bridge response does not match request");
+            }
             boolean success = in.readBoolean();
             String code = in.readUTF();
             String message = in.readUTF();
             int count = in.readInt();
-            if (!success) {
-                throw new IOException(code + (message.isEmpty() ? "" : ":" + message));
-            }
             if (count < 0 || count > MAX_PLAYER_COUNT) {
                 throw new IOException("invalid player count " + count);
             }
 
-            List<PlayerDirectoryEntry> entries = new ArrayList<PlayerDirectoryEntry>(count);
+            List<String> responseValues = new ArrayList<String>(count * 3);
             for (int index = 0; index < count; index++) {
-                String rawUuid = in.readUTF();
-                String playerName = in.readUTF();
-                String serverId = in.readUTF();
-                entries.add(new PlayerDirectoryEntry(UUID.fromString(rawUuid), playerName, serverId));
+                responseValues.add(in.readUTF());
+                responseValues.add(in.readUTF());
+                responseValues.add(in.readUTF());
+            }
+            String signature = in.readUTF();
+            if (!ProxyBridgeProtocol.verifyResponse(
+                    bridgeSecret,
+                    request,
+                    success,
+                    code,
+                    message,
+                    responseValues,
+                    signature)) {
+                throw new IOException("invalid bridge response signature");
+            }
+            if (!success) {
+                throw new IOException(code + (message.isEmpty() ? "" : ":" + message));
+            }
+
+            List<PlayerDirectoryEntry> entries = new ArrayList<PlayerDirectoryEntry>(count);
+            for (int index = 0; index < responseValues.size(); index += 3) {
+                entries.add(new PlayerDirectoryEntry(
+                        UUID.fromString(responseValues.get(index)),
+                        responseValues.get(index + 1),
+                        responseValues.get(index + 2)
+                ));
             }
             sort(entries);
             return entries;

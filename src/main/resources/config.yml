@@ -25,6 +25,8 @@ server:
     shared-secret: ""
     connect-timeout-ms: 3000
     read-timeout-ms: 3000
+    # 通用代理切服请求会等待目标服探测、PlayerState 屏障和最终连接结果，需高于代理端约 12 秒的最坏等待时间。
+    transfer-read-timeout-ms: 15000
     # 定时向代理刷新一次，单位秒。桥接异常时会保留上一次成功结果或本地 fallback。
     refresh-interval-seconds: 60
     # PlayerDirectoryService 主线程查询优先返回缓存或本服 fallback；该值控制桥接在线列表缓存有效期。

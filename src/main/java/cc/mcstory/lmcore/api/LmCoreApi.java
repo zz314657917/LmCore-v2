@@ -47,6 +47,10 @@ public final class LmCoreApi {
         return require(PlayerDirectoryService.class);
     }
 
+    public static ProxyTransferService proxyTransfers() {
+        return require(ProxyTransferService.class);
+    }
+
     public static RedisEventService redis() {
         return get(RedisEventService.class);
     }

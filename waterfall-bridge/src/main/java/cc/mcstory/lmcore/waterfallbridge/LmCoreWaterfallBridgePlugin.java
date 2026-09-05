@@ -9,6 +9,7 @@ import java.util.logging.Level;
 public final class LmCoreWaterfallBridgePlugin extends Plugin {
     private volatile ProxyIdentityBridgeServer bridgeServer;
     private volatile PlayerStateTransferBarrier transferBarrier;
+    private volatile ProxyTransferCoordinator transferCoordinator;
     private volatile String transferBarrierChannel;
     private volatile LmCoreBridgeCommand bridgeCommand;
     private volatile ProxyRuntimeIdentity proxyRuntimeIdentity;
@@ -31,7 +32,10 @@ public final class LmCoreWaterfallBridgePlugin extends Plugin {
         stopBridge();
         ProxyBridgeConfig config = ProxyBridgeConfig.load(this);
         proxyRuntimeIdentity = ProxyRuntimeIdentity.detect(getProxy());
-        ProxyIdentityBridgeServer newServer = new ProxyIdentityBridgeServer(this, config);
+        ProxyTransferCoordinator newTransferCoordinator = new ProxyTransferCoordinator(this);
+        getProxy().getPluginManager().registerListener(this, newTransferCoordinator);
+        transferCoordinator = newTransferCoordinator;
+        ProxyIdentityBridgeServer newServer = new ProxyIdentityBridgeServer(this, config, newTransferCoordinator);
         newServer.start();
         bridgeServer = newServer;
         LmCoreBridgeCommand newCommand = new LmCoreBridgeCommand(this);
@@ -75,6 +79,12 @@ public final class LmCoreWaterfallBridgePlugin extends Plugin {
         if (barrier != null) {
             getProxy().getPluginManager().unregisterListener(barrier);
             barrier.shutdown();
+        }
+        ProxyTransferCoordinator coordinator = transferCoordinator;
+        transferCoordinator = null;
+        if (coordinator != null) {
+            getProxy().getPluginManager().unregisterListener(coordinator);
+            coordinator.shutdown();
         }
         String channel = transferBarrierChannel;
         transferBarrierChannel = null;

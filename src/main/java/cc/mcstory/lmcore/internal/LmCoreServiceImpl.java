@@ -21,6 +21,7 @@ import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
+import cc.mcstory.lmcore.api.ProxyTransferService;
 import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.ReloadResult;
 import cc.mcstory.lmcore.api.RewardService;
@@ -56,6 +57,7 @@ import cc.mcstory.lmcore.internal.runtime.DefaultRewardService;
 import cc.mcstory.lmcore.internal.runtime.DefaultRuleService;
 import cc.mcstory.lmcore.internal.scheduler.DefaultSchedulerService;
 import cc.mcstory.lmcore.internal.server.DefaultServerIdentityService;
+import cc.mcstory.lmcore.internal.server.DefaultProxyTransferService;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -82,6 +84,7 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
     private final DefaultDiagnosticsService diagnostics;
     private final DefaultServerIdentityService serverIdentity;
     private final DefaultPlayerDirectoryService playerDirectory;
+    private final DefaultProxyTransferService proxyTransfers;
     private final DefaultRedisEventService redis;
     private final DefaultPlayerStateSyncService playerStates;
     private final PlayerStateTransferBarrierListener playerStateTransferBarrier;
@@ -121,6 +124,7 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         this.playerStates = new DefaultPlayerStateSyncService(plugin, databases, serverIdentity, redis, json);
         this.playerStateTransferBarrier = new PlayerStateTransferBarrierListener(plugin, playerStates, serverIdentity);
         this.playerDirectory = new DefaultPlayerDirectoryService(plugin, serverIdentity);
+        this.proxyTransfers = new DefaultProxyTransferService(plugin, scheduler, serverIdentity);
         this.logCleanup = new DefaultLogCleanupService(plugin, scheduler);
         this.diagnostics = new DefaultDiagnosticsService(
                 plugin,
@@ -162,6 +166,10 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
 
     public PlayerDirectoryService playerDirectory() {
         return playerDirectory;
+    }
+
+    public ProxyTransferService proxyTransfers() {
+        return proxyTransfers;
     }
 
     public RedisEventService redis() {
@@ -278,6 +286,9 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
         playerDirectory.reload(config);
         result.add("player-directory: " + playerDirectory.statusMessage());
 
+        proxyTransfers.reload(config);
+        result.add("proxy-transfer: " + proxyTransfers.statusMessage());
+
         redis.reload(config);
         result.add("redis: " + redis.statusMessage());
 
@@ -348,6 +359,7 @@ public final class LmCoreServiceImpl implements CoreLifecycle {
     @Override
     public synchronized void shutdown() {
         playerDirectory.shutdown();
+        proxyTransfers.shutdown();
         playerStateTransferBarrier.shutdown();
         serverIdentity.shutdown();
         playerStates.shutdown();

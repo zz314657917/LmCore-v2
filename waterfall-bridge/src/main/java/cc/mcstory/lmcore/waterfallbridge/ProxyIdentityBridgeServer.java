@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -31,11 +32,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.logging.Level;
 
 public final class ProxyIdentityBridgeServer {
     private final LmCoreWaterfallBridgePlugin plugin;
     private final ProxyBridgeConfig config;
+    private final ProxyTransferCoordinator transferCoordinator;
     private final ReplayNonceCache nonceCache = new ReplayNonceCache();
 
     private volatile boolean running;
@@ -45,8 +48,15 @@ public final class ProxyIdentityBridgeServer {
     private final AtomicLong rejectedRequests = new AtomicLong();
 
     public ProxyIdentityBridgeServer(LmCoreWaterfallBridgePlugin plugin, ProxyBridgeConfig config) {
+        this(plugin, config, null);
+    }
+
+    public ProxyIdentityBridgeServer(LmCoreWaterfallBridgePlugin plugin,
+                                     ProxyBridgeConfig config,
+                                     ProxyTransferCoordinator transferCoordinator) {
         this.plugin = plugin;
         this.config = config;
+        this.transferCoordinator = transferCoordinator;
     }
 
     public synchronized void start() throws IOException {
@@ -144,28 +154,32 @@ public final class ProxyIdentityBridgeServer {
             limited.checkDeadline();
             int magic = in.readInt();
             if (magic != ProxyBridgeProtocol.MAGIC) {
-                writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unexpected protocol magic"));
                 return;
             }
             byte version = in.readByte();
             if (version != ProxyBridgeProtocol.VERSION) {
-                writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unsupported protocol version " + version));
                 return;
             }
             byte operation = in.readByte();
             if (operation == ProxyBridgeProtocol.OP_RESOLVE_SERVER) {
                 BridgeRequest request = readRequest(in, limited);
                 BridgeResolution resolution = resolve(request);
-                writeResponse(out, resolution);
+                writeResponse(out, operation, request.getAuth(), resolution);
                 return;
             }
             if (operation == ProxyBridgeProtocol.OP_LIST_PLAYERS) {
                 BridgeAuth auth = readAuth(in, limited);
                 String signature = trimToEmpty(readUtf(in, limited, "signature"));
-                writePlayersResponse(out, listPlayers(new BridgeAuth(auth.getServerId(), auth.getTimestamp(), auth.getNonce(), signature)));
+                BridgeAuth signedAuth = new BridgeAuth(auth.getServerId(), auth.getTimestamp(), auth.getNonce(), signature);
+                writePlayersResponse(out, operation, signedAuth, listPlayers(signedAuth));
                 return;
             }
-            writeResponse(out, BridgeResolution.failure("BAD_REQUEST", "unsupported operation " + operation));
+            if (operation == ProxyBridgeProtocol.OP_TRANSFER_PLAYER) {
+                TransferPlayerRequest request = readTransferPlayerRequest(in, limited);
+                BridgeResolution resolution = transferPlayer(request);
+                writeTransferResponse(out, operation, request.getAuth(), resolution);
+                return;
+            }
         } catch (Exception e) {
             plugin.getLogger().log(Level.WARNING, "LmCoreWaterfallBridge 处理请求失败。", e);
         } finally {
@@ -202,6 +216,19 @@ public final class ProxyIdentityBridgeServer {
         long timestamp = in.readLong();
         String nonce = trimToEmpty(readUtf(in, limited, "nonce"));
         return new BridgeAuth(serverId, timestamp, nonce, "");
+    }
+
+    private TransferPlayerRequest readTransferPlayerRequest(DataInputStream in,
+                                                            RequestInputStream limited) throws IOException {
+        BridgeAuth auth = readAuth(in, limited);
+        String playerUuid = trimToEmpty(readUtf(in, limited, "player uuid"));
+        String targetServerId = trimToEmpty(readUtf(in, limited, "target server id"));
+        String signature = trimToEmpty(readUtf(in, limited, "signature"));
+        return new TransferPlayerRequest(
+                new BridgeAuth(auth.getServerId(), auth.getTimestamp(), auth.getNonce(), signature),
+                playerUuid,
+                targetServerId
+        );
     }
 
     private String readUtf(DataInputStream in, RequestInputStream limited, String label) throws IOException {
@@ -340,14 +367,38 @@ public final class ProxyIdentityBridgeServer {
         return socketAddress instanceof InetSocketAddress ? (InetSocketAddress) socketAddress : null;
     }
 
-    private void writeResponse(DataOutputStream out, BridgeResolution resolution) throws IOException {
+    private void writeResponse(DataOutputStream out,
+                               byte operation,
+                               BridgeAuth auth,
+                               BridgeResolution resolution) throws IOException {
+        String secret = config.resolveSecretForServer(auth.getServerId());
+        if (secret.isEmpty()) {
+            return;
+        }
+        List<String> values = new ArrayList<String>(2);
+        values.add(resolution.getServerId());
+        values.add(resolution.getServerGroup());
+        String signature = ProxyBridgeProtocol.signResponse(
+                secret,
+                operation,
+                auth.getServerId(),
+                auth.getTimestamp(),
+                auth.getNonce(),
+                resolution.isSuccess(),
+                resolution.getCode(),
+                resolution.getMessage(),
+                values
+        );
         out.writeInt(ProxyBridgeProtocol.MAGIC);
         out.writeByte(ProxyBridgeProtocol.VERSION);
+        out.writeByte(operation);
+        out.writeUTF(auth.getNonce());
         out.writeBoolean(resolution.isSuccess());
         out.writeUTF(resolution.getCode());
         out.writeUTF(resolution.getMessage());
         out.writeUTF(resolution.getServerId());
         out.writeUTF(resolution.getServerGroup());
+        out.writeUTF(signature);
         out.flush();
     }
 
@@ -398,9 +449,118 @@ public final class ProxyIdentityBridgeServer {
         return PlayerListResolution.success(entries);
     }
 
-    private void writePlayersResponse(DataOutputStream out, PlayerListResolution resolution) throws IOException {
+    private BridgeResolution transferPlayer(TransferPlayerRequest request) {
+        BridgeResolution authFailure = authenticateTransferPlayer(request);
+        if (authFailure != null) {
+            return authFailure;
+        }
+
+        final UUID playerId;
+        try {
+            playerId = UUID.fromString(request.getPlayerUuid());
+        } catch (IllegalArgumentException exception) {
+            return BridgeResolution.failure("BAD_REQUEST", "invalid player uuid");
+        }
+        ProxiedPlayer player = plugin.getProxy().getPlayer(playerId);
+        if (player == null || !player.isConnected()) {
+            return BridgeResolution.failure("PLAYER_OFFLINE", "player is not connected to the proxy");
+        }
+        if (player.getServer() == null || player.getServer().getInfo() == null
+                || !request.getAuth().getServerId().equalsIgnoreCase(player.getServer().getInfo().getName())) {
+            return BridgeResolution.failure("SOURCE_MISMATCH", "requesting backend does not currently own the player connection");
+        }
+        Map.Entry<String, ServerInfo> targetEntry = findServerEntry(request.getTargetServerId());
+        if (targetEntry == null) {
+            return BridgeResolution.failure("TARGET_NOT_FOUND", "target server is not registered");
+        }
+        ServerInfo target = targetEntry.getValue();
+        if (!target.canAccess(player)) {
+            return BridgeResolution.failure("ACCESS_DENIED", "player does not have access to target server");
+        }
+        if (transferCoordinator == null) {
+            return BridgeResolution.failure("TRANSFER_DISABLED", "proxy transfer coordinator is unavailable");
+        }
+        try {
+            ProxyTransferCoordinator.RouteResult result = transferCoordinator.transfer(player, target).get(
+                    ProxyTransferCoordinator.TARGET_PROBE_TIMEOUT_MS
+                            + ProxyTransferCoordinator.TARGET_CONNECT_TIMEOUT_MS
+                            + 1000L,
+                    TimeUnit.MILLISECONDS
+            );
+            return result.isSuccess()
+                    ? BridgeResolution.success("", "", result.getCode(), result.getMessage())
+                    : BridgeResolution.failure(result.getCode(), result.getMessage());
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            return BridgeResolution.failure("INTERRUPTED", "proxy transfer was interrupted");
+        } catch (TimeoutException exception) {
+            return BridgeResolution.failure("CONNECT_TIMEOUT", "proxy transfer did not complete in time");
+        } catch (Exception exception) {
+            return BridgeResolution.failure("TRANSFER_FAILED", safeMessage(exception));
+        }
+    }
+
+    private void writeTransferResponse(DataOutputStream out,
+                                       byte operation,
+                                       BridgeAuth auth,
+                                       BridgeResolution resolution) throws IOException {
+        String secret = config.resolveSecretForServer(auth.getServerId());
+        if (secret.isEmpty()) {
+            return;
+        }
+        List<String> values = Collections.emptyList();
+        String signature = ProxyBridgeProtocol.signResponse(
+                secret,
+                operation,
+                auth.getServerId(),
+                auth.getTimestamp(),
+                auth.getNonce(),
+                resolution.isSuccess(),
+                resolution.getCode(),
+                resolution.getMessage(),
+                values
+        );
         out.writeInt(ProxyBridgeProtocol.MAGIC);
         out.writeByte(ProxyBridgeProtocol.VERSION);
+        out.writeByte(operation);
+        out.writeUTF(auth.getNonce());
+        out.writeBoolean(resolution.isSuccess());
+        out.writeUTF(resolution.getCode());
+        out.writeUTF(resolution.getMessage());
+        out.writeInt(0);
+        out.writeUTF(signature);
+        out.flush();
+    }
+
+    private void writePlayersResponse(DataOutputStream out,
+                                      byte operation,
+                                      BridgeAuth auth,
+                                      PlayerListResolution resolution) throws IOException {
+        String secret = config.resolveSecretForServer(auth.getServerId());
+        if (secret.isEmpty()) {
+            return;
+        }
+        List<String> values = new ArrayList<String>(resolution.getEntries().size() * 3);
+        for (PlayerDirectoryEntry entry : resolution.getEntries()) {
+            values.add(entry.getPlayerId());
+            values.add(entry.getPlayerName());
+            values.add(entry.getServerId());
+        }
+        String signature = ProxyBridgeProtocol.signResponse(
+                secret,
+                operation,
+                auth.getServerId(),
+                auth.getTimestamp(),
+                auth.getNonce(),
+                resolution.isSuccess(),
+                resolution.getCode(),
+                resolution.getMessage(),
+                values
+        );
+        out.writeInt(ProxyBridgeProtocol.MAGIC);
+        out.writeByte(ProxyBridgeProtocol.VERSION);
+        out.writeByte(operation);
+        out.writeUTF(auth.getNonce());
         out.writeBoolean(resolution.isSuccess());
         out.writeUTF(resolution.getCode());
         out.writeUTF(resolution.getMessage());
@@ -410,6 +570,7 @@ public final class ProxyIdentityBridgeServer {
             out.writeUTF(entry.getPlayerName());
             out.writeUTF(entry.getServerId());
         }
+        out.writeUTF(signature);
         out.flush();
     }
 
@@ -428,6 +589,36 @@ public final class ProxyIdentityBridgeServer {
                     request.getListenPort(),
                     request.getExplicitHost(),
                     request.getCandidates(),
+                    auth.getSignature())) {
+                return BridgeResolution.failure("AUTH_FAILED", "invalid bridge request signature");
+            }
+        } catch (IOException exception) {
+            return BridgeResolution.failure("AUTH_FAILED", exception.getMessage());
+        }
+        AuthResult nonceResult = rememberNonce(auth);
+        if (!nonceResult.isSuccess()) {
+            return BridgeResolution.failure(nonceResult.getCode(), nonceResult.getMessage());
+        }
+        return null;
+    }
+
+    private BridgeResolution authenticateTransferPlayer(TransferPlayerRequest request) {
+        BridgeAuth auth = request.getAuth();
+        AuthResult result = authenticateCommon(auth);
+        if (!result.isSuccess()) {
+            return BridgeResolution.failure(result.getCode(), result.getMessage());
+        }
+        if (request.getPlayerUuid().isEmpty() || request.getTargetServerId().isEmpty()) {
+            return BridgeResolution.failure("BAD_REQUEST", "player uuid and target server id are required");
+        }
+        try {
+            if (!ProxyBridgeProtocol.verifyTransferPlayer(
+                    result.getSecret(),
+                    auth.getServerId(),
+                    auth.getTimestamp(),
+                    auth.getNonce(),
+                    request.getPlayerUuid(),
+                    request.getTargetServerId(),
                     auth.getSignature())) {
                 return BridgeResolution.failure("AUTH_FAILED", "invalid bridge request signature");
             }
@@ -498,6 +689,13 @@ public final class ProxyIdentityBridgeServer {
 
     private String trimToEmpty(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private String safeMessage(Throwable throwable) {
+        String message = throwable == null ? null : throwable.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? (throwable == null ? "unknown" : throwable.getClass().getSimpleName())
+                : message;
     }
 
     static final class RequestInputStream extends FilterInputStream {
@@ -641,6 +839,30 @@ public final class ProxyIdentityBridgeServer {
 
         public Set<String> getCandidates() {
             return candidates;
+        }
+    }
+
+    private static final class TransferPlayerRequest {
+        private final BridgeAuth auth;
+        private final String playerUuid;
+        private final String targetServerId;
+
+        private TransferPlayerRequest(BridgeAuth auth, String playerUuid, String targetServerId) {
+            this.auth = auth;
+            this.playerUuid = playerUuid == null ? "" : playerUuid;
+            this.targetServerId = targetServerId == null ? "" : targetServerId;
+        }
+
+        private BridgeAuth getAuth() {
+            return auth;
+        }
+
+        private String getPlayerUuid() {
+            return playerUuid;
+        }
+
+        private String getTargetServerId() {
+            return targetServerId;
         }
     }
 

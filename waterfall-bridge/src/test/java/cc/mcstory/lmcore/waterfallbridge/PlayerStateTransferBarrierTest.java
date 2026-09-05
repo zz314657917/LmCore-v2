@@ -57,11 +57,12 @@ public final class PlayerStateTransferBarrierTest {
                 "00000000-0000-0000-0000-000000000123",
                 false,
                 "TIMEOUT",
-                "source did not respond"
+                "source did not respond",
+                SHARED_SECRET
         );
 
         PlayerStateTransferMessages.PrepareTransferResult result =
-                PlayerStateTransferMessages.readPrepareResult(payload);
+                PlayerStateTransferMessages.readPrepareResult(payload, SHARED_SECRET);
 
         assertEquals("request-1", result.requestId());
         assertEquals("00000000-0000-0000-0000-000000000123", result.playerUuid());
@@ -70,6 +71,39 @@ public final class PlayerStateTransferBarrierTest {
         assertEquals("source did not respond", result.message());
         assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.length() <= 20);
         assertTrue(PlayerStateTransferMessages.DEFAULT_CHANNEL.contains(":"));
+    }
+
+    @Test
+    public void transferResultRejectsWrongSharedSecret() throws Exception {
+        byte[] payload = PlayerStateTransferMessages.writePrepareResult(
+                "request-1",
+                "00000000-0000-0000-0000-000000000123",
+                true,
+                "OK",
+                "released",
+                SHARED_SECRET
+        );
+
+        assertThrows(IOException.class, () -> PlayerStateTransferMessages.readPrepareResult(
+                payload,
+                "abcdef0123456789abcdef0123456789"
+        ));
+    }
+
+    @Test
+    public void transferResultSignatureMatchesBukkitTestVector() throws Exception {
+        assertEquals(
+                "109c00612e6f026687cdd7cf37cc10f60de1501e7859d5320d8978694c6379fc",
+                PlayerStateTransferMessages.prepareResultAuthToken(
+                        SHARED_SECRET,
+                        "request-1",
+                        "00000000-0000-0000-0000-000000000123",
+                        true,
+                        "OK",
+                        "released",
+                        123456789L
+                )
+        );
     }
 
     @Test

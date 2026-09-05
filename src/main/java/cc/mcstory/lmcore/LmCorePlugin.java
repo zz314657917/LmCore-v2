@@ -21,6 +21,7 @@ import cc.mcstory.lmcore.api.PlaceholderService;
 import cc.mcstory.lmcore.api.PlayerDirectoryService;
 import cc.mcstory.lmcore.api.PlayerCurrencyService;
 import cc.mcstory.lmcore.api.PlayerStateSyncService;
+import cc.mcstory.lmcore.api.ProxyTransferService;
 import cc.mcstory.lmcore.api.RedisEventService;
 import cc.mcstory.lmcore.api.ReloadResult;
 import cc.mcstory.lmcore.api.RewardService;
@@ -57,6 +58,7 @@ public final class LmCorePlugin extends JavaPlugin {
         registerService(DatabaseService.class, service.database());
         registerService(ServerIdentityService.class, service.serverIdentity());
         registerService(PlayerDirectoryService.class, service.playerDirectory());
+        registerService(ProxyTransferService.class, service.proxyTransfers());
         registerService(RedisEventService.class, service.redis());
         registerService(PlayerStateSyncService.class, service.playerStates());
         registerService(JsonService.class, service.json());
@@ -172,6 +174,7 @@ public final class LmCorePlugin extends JavaPlugin {
         unregisterService(PlayerStateSyncService.class, service.playerStates());
         unregisterService(RedisEventService.class, service.redis());
         unregisterService(PlayerDirectoryService.class, service.playerDirectory());
+        unregisterService(ProxyTransferService.class, service.proxyTransfers());
         unregisterService(ServerIdentityService.class, service.serverIdentity());
         unregisterService(DatabaseService.class, service.database());
         unregisterService(DatabaseRegistryService.class, service.databases());

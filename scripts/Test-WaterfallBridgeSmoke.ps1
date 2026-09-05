@@ -279,6 +279,49 @@ function Assert-ModernConnectTimeoutIsForwarded {
     }
 }
 
+function Assert-BridgeServerAuthenticationConfig {
+    . (Import-SmokeFunction -Name 'Set-FirstRegexGroupValue')
+    . (Import-SmokeFunction -Name 'Set-YamlTopLevelBlock')
+    . (Import-SmokeFunction -Name 'Set-BridgeConfig')
+    . (Import-SmokeFunction -Name 'Set-BackendLmCoreConfig')
+    . (Import-SmokeFunction -Name 'Set-BackendBarrierChannel')
+    function Get-NormalizedBackendIds { return @('cell-02', 'cell-03') }
+    $RepoRoot = Split-Path -Parent (Split-Path -Parent $ScriptPath)
+    $SharedSecret = 'test-bridge-secret-at-least-32-bytes'
+    $ScenarioProxyTimeoutMs = 5000
+    $ScenarioProxyChannel = 'lmcore:ps'
+    $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('lmcore-auth-' + [guid]::NewGuid().ToString('N'))
+    $configPath = Join-Path $tempDir 'config.yml'
+    try {
+        Set-BridgeConfig -ConfigPath $configPath
+        $content = [IO.File]::ReadAllText($configPath)
+        foreach ($serverId in @('cell-02', 'cell-03')) {
+            if (-not $content.Contains(('    "{0}": "{1}"' -f $serverId, $SharedSecret))) {
+                throw "Bridge auth secret is missing for $serverId."
+            }
+        }
+        if ($content -notmatch 'allow-global-secret-fallback: false') {
+            throw 'Smoke must retain per-server authentication.'
+        }
+        if ($content -notmatch 'player-state-transfer-barrier:' -or $content -notmatch 'matcher:') {
+            throw 'Bridge auth rewrite removed unrelated config sections.'
+        }
+        $backendPath = Join-Path $tempDir 'backend.yml'
+        Set-BackendLmCoreConfig -ConfigPath $backendPath -ServerId 'cell-02'
+        $backend = [IO.File]::ReadAllText($backendPath)
+        if ($backend -notmatch 'proxy-bridge:\r?\n[^\r\n]*\r?\n    enabled: true') {
+            throw 'Backend bridge must be enabled even when the template contains comments.'
+        }
+        if ($backend -notmatch '(?m)^  default:\r?\n[^\r\n]*\r?\n    enabled: false') {
+            throw 'Enabling the bridge changed database.default.enabled.'
+        }
+    } finally {
+        if ($backendPath -and (Test-Path -LiteralPath $backendPath)) { Remove-Item -LiteralPath $backendPath -Force }
+        if (Test-Path -LiteralPath $configPath) { Remove-Item -LiteralPath $configPath -Force }
+        if (Test-Path -LiteralPath $tempDir) { Remove-Item -LiteralPath $tempDir }
+    }
+}
+
 function Assert-UnitBackedScenario {
     param(
         [string]$Scenario,
@@ -362,6 +405,7 @@ Assert-DeploymentSnapshotPreservesBinaryFiles
 Assert-DevStackConfigRewrite
 Assert-ModernDependencyDeploymentRestoresTarget
 Assert-ModernConnectTimeoutIsForwarded
+Assert-BridgeServerAuthenticationConfig
 
 $fakeMaven = Join-Path ([System.IO.Path]::GetTempPath()) ("lmcore-fake-maven-" + [guid]::NewGuid().ToString("N") + ".cmd")
 try {

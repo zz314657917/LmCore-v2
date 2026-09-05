@@ -23,6 +23,10 @@ param(
     [string]$BcConnectHost = "localhost",
     [string]$Owner = "",
     [string]$SharedSecret = "lmcore-test-cell-secret-32-bytes-minimum",
+    [string]$CrossServerCommandTemplate = "lmcorebridge send {target}",
+    [string]$BeforeTransferHookScript = "",
+    [string]$AfterTransferHookScript = "",
+    [string]$ProxyTransferProbeJar = "",
     [switch]$UseDevStackConfig,
     [string]$DevStackEnvPath = "F:/mcplugins/dev-stack/.env",
     [string[]]$ModernBotExtraModJars = @()
@@ -39,6 +43,7 @@ $CoreJar = Join-Path $RepoRoot "target/lm-core-1.1.0-SNAPSHOT.jar"
 $BridgeJar = Join-Path $RepoRoot "waterfall-bridge/target/lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar"
 $DeploymentSnapshots = New-Object System.Collections.Generic.List[object]
 $BcLatestLogPath = $null
+$TestCellsPrepared = $false
 $ScenarioBackendNoAckChannel = "lmcore:noack"
 $ScenarioProxyChannel = "lmcore:ps"
 $ModernRequiredBackendPluginPatterns = @("PlaceholderAPI*.jar")
@@ -96,6 +101,7 @@ $SmokeResult = [ordered]@{
         targetBackendId = $TargetBackendId
         botCellId = $BotCellId
         useDevStackConfig = [bool]$UseDevStackConfig
+        crossServerCommandTemplate = $CrossServerCommandTemplate
         modernBotExtraModJars = @($ModernBotExtraModJars)
     }
     errors = @()
@@ -626,8 +632,13 @@ function Set-BackendLmCoreConfig {
         [System.IO.File]::ReadAllText($templatePath, [System.Text.UTF8Encoding]::new($false))
     }
     $serverIdRegex = [regex]::new('(?m)^(  id:\s*).+$')
+    $proxyBridgeEnabledRegex = [regex]::new('(?m)^(  proxy-bridge:[^\r\n]*\r?\n(?:(?:[ \t]*#[^\r\n]*|[ \t]*)\r?\n)*    enabled:[ \t]*).+$')
+    if (-not $proxyBridgeEnabledRegex.IsMatch($content)) {
+        throw 'Cannot locate server.proxy-bridge.enabled in backend config.'
+    }
     $sharedSecretRegex = [regex]::new('(?m)^(    shared-secret:\s*).+$')
     $content = Set-FirstRegexGroupValue -Content $content -Regex $serverIdRegex -Value $ServerId
+    $content = Set-FirstRegexGroupValue -Content $content -Regex $proxyBridgeEnabledRegex -Value 'true'
     $content = Set-FirstRegexGroupValue -Content $content -Regex $sharedSecretRegex -Value ('"' + $SharedSecret + '"')
     if ($UseDevStackConfig) {
         $content = Set-BackendDevStackConfig -Content $content
@@ -656,6 +667,13 @@ function Set-BridgeConfig {
     $content = Set-FirstRegexGroupValue -Content $content -Regex $sharedSecretRegex -Value ('"' + $SharedSecret + '"')
     $content = Set-FirstRegexGroupValue -Content $content -Regex $barrierTimeoutRegex -Value ([string]$ScenarioProxyTimeoutMs)
     $content = Set-FirstRegexGroupValue -Content $content -Regex $barrierChannelRegex -Value ('"' + $ScenarioProxyChannel + '"')
+    $serverSecrets = @('server-auth:', '  allow-global-secret-fallback: false', '  secrets:')
+    foreach ($serverId in (Get-NormalizedBackendIds)) {
+        $quotedId = ConvertTo-Json -InputObject ([string]$serverId) -Compress
+        $quotedSecret = ConvertTo-Json -InputObject $SharedSecret -Compress
+        $serverSecrets += "    ${quotedId}: $quotedSecret"
+    }
+    $content = Set-YamlTopLevelBlock -Content $content -Key 'server-auth' -Block ($serverSecrets -join "`n")
     $dir = Split-Path -Parent $ConfigPath
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -702,6 +720,11 @@ function Deploy-LmCoreToTestCells {
             }
             Copy-Item -LiteralPath $CoreJar -Destination $lmCoreJarTarget -Force
             Set-BackendLmCoreConfig -ConfigPath $lmCoreConfigTarget -ServerId $cellId
+            if (-not [string]::IsNullOrWhiteSpace($ProxyTransferProbeJar)) {
+                $probeTarget = Join-Path $pluginDir 'ProxyTransferRuntimeProbe.jar'
+                Save-FileSnapshot -Path $probeTarget
+                Copy-Item -LiteralPath $ProxyTransferProbeJar -Destination $probeTarget -Force
+            }
         }
         Write-SmokeHost "[LmCore] Prepared backend $cellId -> $lmCoreJarTarget"
     }
@@ -734,8 +757,11 @@ function Invoke-TestCellBcSmoke {
         "-TargetBackendId", $TargetBackendId,
         "-BackendCellIds", ($backendIds -join ","),
         "-BcConnectHost", $BcConnectHost,
-        "-CrossServerCommandTemplate", "lmcorebridge send {target}"
+        "-CrossServerCommandTemplate", $CrossServerCommandTemplate
     )
+    if ($TestCellsPrepared) {
+        $args += @('-SkipPrepare', '-SkipRestore')
+    }
     if ($BackendProfile -eq "modern-1201") {
         $args += @("-ConnectToBcTimeoutSec", [string]$ModernConnectToBcTimeoutSec)
     }
@@ -748,12 +774,18 @@ function Invoke-TestCellBcSmoke {
     if (-not [string]::IsNullOrWhiteSpace($Owner)) {
         $args += @("-Owner", $Owner)
     }
+    if (-not [string]::IsNullOrWhiteSpace($BeforeTransferHookScript)) {
+        $args += @("-BeforeTransferHookScript", $BeforeTransferHookScript)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($AfterTransferHookScript)) {
+        $args += @("-AfterTransferHookScript", $AfterTransferHookScript)
+    }
     $modernExtraMods = @($ModernBotExtraModJars | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($modernExtraMods.Count -gt 0) {
         $args += @("-ModernBotExtraModJars", ($modernExtraMods -join ","))
     }
 
-    Write-SmokeHost "[LmCore] Running BC smoke with command template: lmcorebridge send {target}"
+    Write-SmokeHost "[LmCore] Running BC smoke with command template: $CrossServerCommandTemplate"
     $output = & powershell -ExecutionPolicy Bypass -File $scriptPath @args
     $exitCode = $LASTEXITCODE
     $text = ($output | Out-String).Trim()
@@ -862,6 +894,21 @@ try {
                 $SmokeResult.observedState = "dry-run"
                 $SmokeResult.ok = $true
             } else {
+                if ($BackendProfile -eq 'legacy-1122') {
+                    if ([string]::IsNullOrWhiteSpace($Owner)) {
+                        $Owner = 'lmcore-bridge-' + [guid]::NewGuid().ToString('N')
+                    }
+                    $prepareScript = Join-Path $BlackBoxProRoot 'scripts/test-cells/Prepare-TestCellBcBackends.ps1'
+                    $prepareOutput = & powershell -NoProfile -ExecutionPolicy Bypass -File $prepareScript `
+                        -Mode prepare -CellConfigPath (Get-EffectiveCellConfigPath) -BotCellId $BotCellId `
+                        -BackendCellIds ((Get-NormalizedBackendIds) -join ',') -Owner $Owner
+                    $prepareExitCode = $LASTEXITCODE
+                    $SmokeResult.details.prepare = ($prepareOutput | Out-String) | ConvertFrom-Json
+                    if ($prepareExitCode -ne 0 -or -not $SmokeResult.details.prepare.ok) {
+                        throw 'Failed to acquire and prepare test cells before deployment.'
+                    }
+                    $TestCellsPrepared = $true
+                }
                 Deploy-LmCoreToTestCells
                 $testCellResult = Invoke-TestCellBcSmoke
                 $SmokeResult.details.testCell = $testCellResult.json
@@ -887,12 +934,27 @@ try {
                 }
             }
         } finally {
-            if ($KeepDeployment) {
-                Write-SmokeHost "[LmCore] KeepDeployment enabled; temporary test-cell files were not restored."
-                $SmokeResult.cleanup.deploymentRestored = $false
-            } else {
-                Restore-DeploymentSnapshots
-                $SmokeResult.cleanup.deploymentRestored = $true
+            try {
+                if ($KeepDeployment) {
+                    Write-SmokeHost "[LmCore] KeepDeployment enabled; temporary test-cell files were not restored."
+                    $SmokeResult.cleanup.deploymentRestored = $false
+                } else {
+                    Restore-DeploymentSnapshots
+                    $SmokeResult.cleanup.deploymentRestored = $true
+                }
+            } finally {
+                # Stop and restore the leased cells even if deployment fails before the runner starts.
+                if ($TestCellsPrepared) {
+                    $restoreOutput = & powershell -NoProfile -ExecutionPolicy Bypass -File $prepareScript `
+                        -Mode restore -CellConfigPath (Get-EffectiveCellConfigPath) -BotCellId $BotCellId `
+                        -BackendCellIds ((Get-NormalizedBackendIds) -join ',') -Owner $Owner
+                    $restoreExitCode = $LASTEXITCODE
+                    $SmokeResult.cleanup.backendRestore = ($restoreOutput | Out-String) | ConvertFrom-Json
+                    if ($restoreExitCode -ne 0 -or -not $SmokeResult.cleanup.backendRestore.ok) {
+                        Add-SmokeError 'Failed to restore prepared test cells.'
+                        $SmokeResult.ok = $false
+                    }
+                }
             }
         }
     } else {
@@ -932,7 +994,7 @@ try {
     }
     Write-SmokeHost "[LmCore] Failure result: transfer is cancelled and the configured player-state fail message is shown."
     if ($UseTestCellBc) {
-        Write-SmokeHost "[LmCore] Test-cell mode command template: lmcorebridge send {target}"
+        Write-SmokeHost "[LmCore] Test-cell mode command template: $CrossServerCommandTemplate"
     }
 } catch {
     Add-SmokeError $_.Exception.Message

@@ -14,6 +14,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.Socket;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -199,7 +200,7 @@ public final class DefaultServerIdentityService implements ServerIdentityService
             socket.setSoTimeout(readTimeoutMs);
 
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            ProxyBridgeProtocol.writeResolveRequest(
+            ProxyBridgeProtocol.RequestContext request = ProxyBridgeProtocol.writeResolveRequestWithContext(
                     out,
                     configuredServerId,
                     bridgeSecret,
@@ -218,11 +219,27 @@ public final class DefaultServerIdentityService implements ServerIdentityService
             if (version != ProxyBridgeProtocol.VERSION) {
                 return BridgeResponse.failure("BAD_RESPONSE", "unsupported protocol version " + version);
             }
+            byte operation = in.readByte();
+            String nonce = in.readUTF();
+            if (operation != request.operation() || !request.nonce().equals(nonce)) {
+                return BridgeResponse.failure("BAD_RESPONSE", "bridge response does not match request");
+            }
             boolean success = in.readBoolean();
             String code = in.readUTF();
             String message = in.readUTF();
             String serverId = in.readUTF();
             String serverGroup = in.readUTF();
+            String signature = in.readUTF();
+            if (!ProxyBridgeProtocol.verifyResponse(
+                    bridgeSecret,
+                    request,
+                    success,
+                    code,
+                    message,
+                    Arrays.asList(serverId, serverGroup),
+                    signature)) {
+                return BridgeResponse.failure("BAD_RESPONSE", "invalid bridge response signature");
+            }
             if (!success) {
                 return BridgeResponse.failure(code, message);
             }

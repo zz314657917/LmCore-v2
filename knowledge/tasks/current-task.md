@@ -1,257 +1,74 @@
 ---
 title: Current Task
 type: task
-status: lmcore-1201-migration-complete
-last_verified: 2026-06-22
+status: proxy-transfer-runtime-smoke-passed-followups-pending
+last_verified: 2026-09-05
 ---
 
 # 背景
 
-`LmCore-v2` 是从 `F:/mcplugins/LmCore` 拆出的 PlayerState V2 独立验证仓库。V2 已完成 lease epoch、transfer intent、source prepare、target consume、Waterfall intent mode、reaper、schema 诊断和统一 release smoke。
-
-# 2026-05-10 当前口径修正
-
-`docs/workflow/status.md` 仍保留 2026-05-06 那轮内部重构 workflow 快照，但当前仓库默认心智已经继续前进：
-
-- 不应再把 `LmCore-v2` 只理解成“内部重构仓库”。
-- 当前稳定主线同时包含 PlayerState V2 多服样本、runtime 公共 API、安全 `ExecutionService` 和多批下游接入事实。
-- 后续续做时，优先把本文件与 `knowledge/05-current-focus.md` 当作当前事实源，再把 `docs/workflow/status.md` 视为历史门禁记录。
-
-# 2026-06-21 1.20.1 迁移口径
-
-当前 1.20.1 迁移先走“单 jar 双版本兼容”，不立即拆 legacy / modern 两套产物。1.20.1 服务端运行时使用 Java 17，但 `LmCore.jar` 继续保持 Java 8 字节码最低兼容目标，以便同一 jar 继续覆盖 1.12.2 legacy 环境。分体只在需要 Java 17-only 能力、Paper/Spigot 1.20.1-only 编译期 API、现代端能力明显拖累兼容层，或下游生态实际分裂时再启动。详细计划见 `knowledge/13-compatibility-1.20.1-plan.md`。
-
-范围边界：本轮目标是把 `LmCore-v2` 自身在 1.12.2 已有的公共能力迁移并验证到 1.20.1 / Arclight，不是把所有依赖 LmCore 的 1.12.2 业务插件逐个全量迁移到 1.20.1。下游插件只作为代表性运行态样本使用：已用 `LMMasterLoot` 覆盖真实 PlayerState handle、GUI 抽奖、扣款、发奖、claimed 和 win_records；如果后续选择 `LmVIP` 或 `LmBattlePass`，也只用于补 LmCore Database/ExecutionService 等特定能力证据，不改变“非全量迁移业务插件”的边界。
-
-当前完成度口径：`LmCore-v2` 本体与 bridge 的 1.20.1 运行能力矩阵已基本收口，README 已改为“1.12.2 legacy 基线 + 1.20.1 已验证运行矩阵”的支持口径。剩余项不再是本体迁移前置阻塞，而是可选增强：用户若提供真正代理插件时的 Lightfall/bridge 共存 smoke、更多生产下游样本和更宽的 NeigeItems 生产配置矩阵。`PlayerState V2` release smoke 与 Paper 1.20.1 + NeigeItems latest 发放 smoke 已完整复跑通过，不再列为待复跑项。
-
-首批开发已完成 1.20.1 兼容基线的可观测入口：`/lmcore status` 新增“运行兼容”分区，`/lmcore deps` 新增 `Runtime compatibility` 行，都会显示 Java runtime、`Plugin bytecode target: Java 8`、`Compatibility strategy: single-jar dual-version`、Bukkit version 与 legacy/modern 判定。验证记录：`mvn -Dtest=RuntimeCompatibilityStatusTest,LmCoreCommandTest test` 通过 17 tests；`mvn test` 通过 124 tests；`mvn -f waterfall-bridge/pom.xml test` 通过 10 tests；`mvn package -DskipTests` 通过并复制 `LmCore.jar` 到本地 `F:/minecraft/server/paper-1.12.2/plugins`。
-
-2026-06-21 多智能体补充开发已把 Bukkit 本体与 `waterfall-bridge` 同步纳入 1.20.1 / Lightfall 兼容线。本体侧 `RuntimeCompatibilityStatus` 继续集中输出 Java runtime、Java 8 bytecode、single-jar 策略、Bukkit legacy/modern 和 bridge readiness；bridge 侧新增 `ProxyRuntimeIdentity` 与 `/lmcorebridge status`，启动日志和命令能看到 proxy name/version、manifest implementation 和 proxy class。`waterfall-bridge` 默认 `mvn package` 不再复制到 Bukkit `plugins/`，本地部署代理插件必须显式使用带引号的 `"-Dbridge.deploy.dir=<proxy plugins dir>"`。
-
-本轮最终 QA 记录：`mvn "-Dtest=RuntimeCompatibilityStatusTest,LmCoreCommandTest" test` 通过 18 tests；`mvn test` 通过 125 tests；`mvn package -DskipTests` 通过并复制主插件到本地 Paper 插件目录；`mvn -f waterfall-bridge/pom.xml test` 通过 13 tests；`mvn -f waterfall-bridge/pom.xml package -DskipTests` 通过且默认无部署复制；显式 `"-Dbridge.deploy.dir=F:/mcplugins/LmCore-v2/waterfall-bridge/target/proxy-plugins-smoke-final"` 复制通过并已清理临时目录；`scripts/Invoke-WaterfallBridgeSmoke.ps1 -SkipBuild -DryRun -PlayerName Bot -TargetServer cell-03` 输出包含 `lmcorebridge status`；`git diff --check` 通过，仅有 LF/CRLF warning。当时 Lightfall 真实代理启动 smoke 尚未执行，只做了静态 jar API 证据和本地构建/命令 checklist。
-
-2026-06-22 发布级门禁补跑已收口：`scripts/Invoke-PlayerStateV2ReleaseSmoke.ps1 -SkipBuild -Json -MySqlClientConfigPath <temp-dev-stack-ini>` 使用 dev-stack MySQL `127.0.0.1:3307` 返回 `ok=true`，完整覆盖 `schema`、`bridgeContract`、BC `success`、BC `source-timeout` 和 `diagnostics`。关键结果：`schemaOk=true`、`bridgeContractOk=true`、`bcSuccessObserved=transfer-succeeded`、`bcSourceTimeoutObserved=transfer-cancelled`、`diagnosticsOk=true`，cleanup 中 `deploymentRestored/databaseDropped/diagnosticDatabaseDropped/leaseReleased` 均为 `true`。为稳定该门禁，`Invoke-PlayerStateV2ReleaseSmoke.ps1` 已改用 `.NET Process` 显式 UTF-8 捕获子脚本 stdout/stderr、支持前缀噪声 JSON 提取，并对 BC runtime smoke 步骤最多重试一次；`Invoke-TestCellLmCoreDiagnostics.ps1` 会清洗 diagnostics JSON 摘要里的 `recentMessages`，避免乱码/控制字符破坏跨脚本 JSON。收尾复查 `cell-01..05` 均 `locked=false`，端口 `25570/25575/25585/25595/25605/25645/38080/38081/38090/38091/38100/38101/38110/38111/38120/38121` 无监听，无 test-cell `java/javaw/cmd` 残留，BC helper/launcher 与 `%TEMP%/lmcore-release-mysql-client-*.ini` 均不存在。
-
-2026-06-22 续做收尾复核补充：`mvn package -DskipTests` 与 `mvn -f waterfall-bridge/pom.xml package -DskipTests` 均通过；主工程仍复制 `LmCore.jar` 到本地 Paper 插件目录，bridge 默认只产出 `lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar`，没有部署复制。`javap` 复查本地 Spigot API 1.12.2 `StandardMessenger.validateChannel` 只检查 channel 非空和 `length <= 20`；当前默认 `lmcore:ps` 长度为 9，且满足 1.13+ 命名空间格式，因此继续作为 Bukkit 本体和 bridge 双端默认 channel。复核 Agent 发现的两个脚本边角问题已修复：diagnostics 写 `ops.json` 时会移除同名或同 UUID 旧 OP 条目再写入正确 bot UUID，避免旧 `visitorUuid` 遮住 bot 权限；Waterfall smoke 改源服 channel 时只替换 `player-state.proxy-transfer-barrier` 块，不再误改其他四空格 `channel` 字段。README 的 source-timeout 临时 channel 也已同步为 `lmcore:noack`。
-
-1.20.1 / Arclight 基础命令 smoke 已在 `cell-06` 通过：本地 dev-stack 预检 MySQL `3307` / Redis `6380` healthy，部署当前 `LmCore` 与临时 `LmSquad` 后启动显示 Java runtime `17.0.18`、bytecode target `Java 8`、`single-jar dual-version`、`modern=true`、`database(default): available`、`Redis event service: enabled=true, operational=true`、`LmSquad enabled`。通过 BlackBoxPro HTTP 执行 `/lmcore status`、`/lmcore deps`、`/lmcore testdb`、`/lmcore runtime eval bot_player {formula:100+20}` 和 `/lmcore reload` 均成功。收尾已 stop + release，`cell-06` 为 `locked=false`，端口 `25615/38130/38131` 无监听；临时 `LmSquad.jar` 已移除，`ops.json` 和旧 `LmCore` jar 已恢复。测试前未留下 `plugins/LmCore/config.yml` 备份，因此 cleanup 将该配置重置为旧 jar 随包默认配置，并确认不再包含本地 dev-stack 的 `3307/6380`。
-
-2026-06-22 已补真实 Lightfall 代理 smoke：静态检查确认 `lightfall (1).jar` 主入口为 `net.md_5.bungee.Bootstrap`，主类/API 字节码 major 52，最低 Java 8+，且当前 bridge 使用的 Bungee/Waterfall API 与方法签名存在。运行态使用临时 BC 配置把 `serverJar` 指向临时复制的 `Lightfall.jar`，`javaPath` 指向 Java 17 `F:/minecraft/test-cells/server-cell-1201-06/jre/jdk-17.0.18+8-jre/bin/java.exe`；`Invoke-TestCellBc.ps1 -Mode ensure` 能启动并监听 `127.0.0.1:25645`。随后 `scripts/Invoke-WaterfallBridgeSmoke.ps1 -UseTestCellBc -SkipBuild -Scenario success -BcConfigPath <temp> -CellConfigPath cells.json -BotCellId cell-02 -DefaultBackendId cell-02 -TargetBackendId cell-03 -Json` 通过，返回 `ok=true`、`observedState=transfer-succeeded`；代理日志显示 `Enabled lightfall ...`、`Loaded plugin LmCoreWaterfallBridge version 1.1.0`、`proxy=lightfall`，并按顺序出现 `ServerConnector [cell-02] has connected` 与 `ServerConnector [cell-03] has connected`。本次验证使用 1.12.2 后端 BC 链路证明 Lightfall 代理兼容，不代表 1.20.1 后端转服矩阵完成。收尾已 stop/release，`cell-02/cell-03` 均 `locked=false`，端口 `25645/25575/25585/38090/38091/38100/38101` 无监听，临时 Lightfall jar/config 已删除，源 jar 保留。
-
-本轮还修复了 `scripts/Invoke-WaterfallBridgeSmoke.ps1` 的二进制部署快照问题：旧实现用 UTF-8 文本读写 jar，会在 restore 时破坏二进制 jar；现已改为 `ReadAllBytes/WriteAllBytes`，并在 `scripts/Test-WaterfallBridgeSmoke.ps1` 增加二进制快照回归测试。受旧实现影响，本次 smoke 后 `cell-02/cell-03` 和 BC 代理目录中的临时 jar 曾被写坏，已用当前仓库构建产物重新复制并用 `jar tf` 验证可打开；这表示这些 test-cell active jar 现在是当前构建版本，而不是严格恢复到 smoke 前未知版本。
-
-2026-06-22 已继续补齐 Lightfall + 1.20.1 modern 后端转服矩阵的核心路径：`scripts/Invoke-WaterfallBridgeSmoke.ps1 -SkipBuild -UseTestCellBc -BackendProfile modern-1201 -BcConfigPath F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/locks/cells-bc-lightfall-1201.json -UseDevStackConfig -ModernBotExtraModJars F:/minecraft/test-cells/artifacts/lightfallclient-1.2.0.jar` 的 `success` 和 `source-timeout` 均通过，均为 `ok=true`。Lightfall 1.20.1 modern bot 必须安装 `lightfallclient-1.2.0.jar`，SHA256 `7CF556DB222C5575AD6D4B614C9D2A8A214248A5F75D8891840C4500168ED90F`；不安装时 Lightfall 会提示需要安装 lightfall client mod。`success` 观测为 `transfer-succeeded`，日志出现 `ServerConnector [cell-06] has connected` 与 `ServerConnector [cell-07] has connected`；`source-timeout` 观测为 `transfer-cancelled`，日志出现 `blocked transfer ... source server did not acknowledge`，阻断后没有 `cell-07` target 连接。复核 Agent 发现的三个脚本风险已修复：多个 `ModernBotExtraModJars` 现在用逗号列表归一化并透传；bot extra mod restore 增加进程等待和重试，清理结果写入 JSON；modern backend prepare/restore 纳入 `server.properties` 快照。修复后重新跑 fresh `success` 和 fresh `source-timeout` 均通过；收尾复查端口 `25615/38130/38131/25625/38140/38141/25645` 无监听，`cell-06/cell-07` lease 均 `locked=false`，相关 `cmd/java/javaw` 进程 0，临时 client mod、target `PlaceholderAPI-2.11.6.jar`、helper、launcher、`.codex-smoke-backup`、Lightfall 临时 jar 和临时 BC config 均不存在。
-
-2026-06-22 已补 1.20.1 PlaceholderAPI present 路径：扩展 `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 支持 `-UseDevStackConfig` 和 `cells-1201.json`，会用临时 MySQL client ini 访问 dev-stack `3307` 并在 cleanup 删除；部署前会快照并临时移除 `LmCore*.jar` / `lm-core*.jar` 变体，避免 1.20.1 cell 重复加载同名插件。`cell-06` 运行态 smoke 中 `/lmcore runtime eval bot_player {papi:%lmcore_server_id%}` 断言命中 `original={papi:%lmcore_server_id%}` 与 `value=cell-06`。当前 `plugin.yml` 对 PlaceholderAPI 是硬依赖 `depend: [PlaceholderAPI]`，因此缺失路径判据是 LmCore 不加载，不应写成运行中 graceful degradation。
-
-2026-06-22 已补 1.20.1 Redis pub/sub 真往返路径：新增 `/lmcore redis selftest [topic]`，订阅临时 topic、发布唯一 eventId 的 `RedisEventEnvelope`，收到匹配 envelope 后输出 `Redis selftest PASS` 和 `received=true`；超时通过 scheduler `runLater` 判定，不阻塞 Bukkit 主线程。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会显式写入 dev-stack Redis `127.0.0.1:6380` 并自动运行 `lmcore redis selftest lmcore.selftest.diagnostics`，旧路径也可用 `-RunRedisSelftest` 显式开启。
-
-2026-06-22 已补 1.20.1 配置默认值迁移路径：`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会自动启用 `runConfigDefaultsSmoke`，启动前构造旧配置 fixture，保留 `ai.user-agent=codex-config-defaults-smoke` 并删除 `log-cleanup` 默认块；`cell-06` 启动后和 `/lmcore reload` 后两次磁盘断言均确认旧值未被覆盖，`log-cleanup.enabled=true`、`retention-days=15`、`interval-hours=24` 已补回。
-
-2026-06-22 已补 1.20.1 ItemService 无额外物品库插件路径：新增 `/lmcore item selftest <玩家> [material]`，只构建 Bukkit 原生物品、empty slot 和 player head，不写玩家背包；新增 `/lmcore item resolve <玩家> <mm-|ni-表达式>`，只解析外部物品库表达式，不发放物品。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会自动启用 `runItemServiceSmoke`，在 `cell-06` 验证 `Item selftest PASS`，并验证 MythicMobs / NeigeItems 缺失时 `mm-lmcore_missing_probe*1` / `ni-lmcore_missing_probe*1` 返回 `plugin is missing or disabled` 且 LmCore 不中断。
-
-2026-06-22 已补 1.20.1 ItemService 外部物品库 present/incompatible 路径并修复可选依赖类加载错误防护：`NeigeItemsItemAdapter` 和 `MythicMobsItemAdapter` 现在 catch `LinkageError`，把外部库初始化失败收敛成 `... item API incompatible`，避免 `/lmcore item resolve` 被 `NoClassDefFoundError` 炸穿。新增 `ExternalItemAdapterLinkageErrorTest` 覆盖 NeigeItems / MythicMobs 两个 LinkageError 分支。运行态证据：临时安装 `F:/360下载/NeigeItems-1.15.21.jar` 首轮按 `item-not-found` 失败，日志确认插件 `NeigeItems 1.15.21` 和 `ItemManager` API 可见，但 Arclight 1.20.1 下 `ItemManager` 初始化抛 `NoClassDefFoundError` / `ClassCastException`；修复后以 `-ExpectNeigeItemsItemState api-incompatible` 复跑返回 `ok=true`。临时安装 `F:/360下载/MythicMobs-5.1.4.jar` 以 `-ExpectMythicMobsItemState api-incompatible` 复跑返回 `ok=true`。临时安装 `F:/360下载/Mythicmobs-4.11.1.jar` 以 `-ExpectMythicMobsItemState item-not-found` 复跑返回 `ok=true`，证明旧 MythicMobs 4.x API present 且探针物品不存在可诊断。后续已补 `NeigeItems-1.14.27 + ni-ExampleItem::{}*1` raw params fixture 成功解析，输出包含 `provider=ni`、`id=ExampleItem`、`amount=1`、`stacks=1`。本轮继续新增 `/lmcore item give-selftest <玩家> <表达式>` 和脚本参数 `-RunNeigeItemsItemGiveSmoke`，命令会先只读解析并模拟背包容量，容量不足时拒绝执行以避免 leftovers 掉落；容量足够后真实调用 `giveLibraryItem`，再按逐槽位背包差分清理新增物品。单元测试覆盖 PASS、resolve 失败不调用 give、真实 give 失败、容量不足拒绝、同类堆叠只清理新增数量和 tab 补全。容量预检加固后 `mvn -Dtest=LmCoreCommandTest test` 通过 33 tests，`mvn test` 通过 147 tests，`mvn package -DskipTests` 通过。两次 `cell-08` / Arclight 上 `NeigeItems-1.14.27` 真实发放 smoke 均因外部运行依赖阻塞失败：聊天输出 `Item give selftest FAIL: give failed: NeigeItems item API incompatible: com.alibaba.fastjson2.JSON`，日志显示 TabooLib 下载 `org.jetbrains.kotlin:kotlin-stdlib-common:2.4.0` jar 失败，导致 `fastjson2` 未注入；本地已有部分 `fastjson2/kotlin` 缓存但缺 POM-only 的 `kotlin-stdlib-common-2.4.0.jar`，不应由 LmCore shade/注入或伪造依赖。普通 `ni-ExampleItem*1` 在已测多个 NeigeItems 版本下仍会诊断为 API incompatible。所有相关 smoke cleanup 均完成，`cell-06/cell-08` 收尾无端口监听、无租约、无临时 jar/数据目录残留。
-
-2026-06-22 已确认用户指出的 `ankhorg/NeigeItems-Kotlin` 是当前 NI 官方 release 来源；GitHub latest 为 `1.21.151`，发布时间 `2026-06-19`，服务端运行包资产为 `NeigeItems-1.21.151.jar`，不使用 `*-api.jar` 做服务端 smoke。已下载 `1.21.151/1.21.150/1.21.149/1.21.142` 到 `F:/360下载` 并验证：`1.21.151` 以 `-ExpectNeigeItemsItemState api-incompatible -NeigeItemsProbeExpression 'ni-ExampleItem::{}*1'` 在 Arclight `cell-08` 返回 `ok=true`，证明 LmCore 对 latest NI 在 Arclight 上的失败可诊断；但 `1.21.151/1.21.149/1.21.142` 日志均显示 NI 自身 NBT 前置库加载失败，并提示不支持 Mohist/Catserver/Arclight 等混合端，随后 `ClassScanner` 为 null，`1.21.150/1.21.149` 只读 resolve 也表现为 `ItemConfigManager.<init>` 的 `plugin` 参数为 null。因此 1.21.x 当前只能作为 Arclight latest api-incompatible 负向 fixture，不能作为 Arclight 1.20.1 的成功解析或真实发放 PASS。不要为此改 LmCore adapter、shade/注入 NI 依赖或伪造缺失 jar。
-
-2026-06-22 已补 Paper 1.20.1 + NeigeItems-Kotlin latest 真实发放 smoke：新增 `scripts/Invoke-Paper1201NeigeItemsSmoke.ps1`，使用临时 Paper server `paper-1.20.1-196.jar`，部署 `F:/360下载/PlaceholderAPI-2.11.6.jar` 与 `F:/360下载/NeigeItems-1.21.151.jar`，通过 `-SeedNeigeItemsDefaultData` 从 NI jar 解出默认数据。`scripts/Invoke-Paper1201NeigeItemsSmoke.ps1 -CellId cell-08 -SkipBuild -Json` 返回 `ok=true`，结果 JSON 保留在 `F:/minecraft/test-cells/tmp-paper-1201-neigeitems/last-paper-ni-smoke.json`；关键命令 `lmcore item resolve bot_player ni-ExampleItem::{}*1` 输出 `provider=ni, id=ExampleItem, amount=1, stacks=1`，`lmcore item give-selftest bot_player ni-ExampleItem::{}*1` 输出 `Item give selftest PASS: provider=ni, id=ExampleItem, requested=1, given=1, dropped=0, cleanup=1`。`seedExtracted=13`，样本包含 `Items/ExampleItem.yml`；cleanup 已删除临时 Paper server、临时 config 和临时 MySQL ini，`cell-08` 已 release，端口 `25635/38150/38151` 无监听。普通 `ni-ExampleItem*1` 仍不是通过表达式，结论只覆盖 Paper 1.20.1 + `NeigeItems-1.21.151 + ni-ExampleItem::{}*1`。
-
-2026-06-22 17:21 已完成最终门禁刷新与 README 支持声明收口：`scripts/Test-LmCoreDiagnosticsHelpers.ps1`、`scripts/Test-WaterfallBridgeSmoke.ps1`、`scripts/Test-PlayerStateV2ReleaseSmoke.ps1` 均通过；针对性 `mvn "-Dtest=LmCoreCommandTest,ItemLibraryExpressionParserTest,ExternalItemAdapterLinkageErrorTest,RuntimeCompatibilityStatusTest,PlayerStateTransferMessagesTest" test` 通过 50 tests；bridge 针对性 `mvn -f waterfall-bridge/pom.xml "-Dtest=LmCoreBridgeCommandTest,PlayerStateTransferBarrierTest,ProxyRuntimeIdentityTest" test` 通过 13 tests；主工程 `mvn test` 通过 147 tests；`mvn -f waterfall-bridge/pom.xml test` 通过 13 tests；`mvn package -DskipTests` 与 `mvn -f waterfall-bridge/pom.xml package -DskipTests` 均通过；`git diff --check` 无 whitespace error，仅 LF/CRLF warning。README 已声明插件字节码目标 Java 8、1.12.2 legacy 基线、1.20.1 已验证运行矩阵和 1.20.1 服务端 Java 17 运行时，并明确 NeigeItems 的 Paper/Arclight 差异。收尾复查 `cell-06/cell-07/cell-08` 均 `locked=false`，端口 `25615/38130/38131/25625/38140/38141/25635/38150/38151/25645` 无监听，`%TEMP%` 无 `lmcore-*.ini` 残留。
-
-2026-06-22 对用户提供的 `F:/360下载/lightfall (1).jar` 做了边界复核：该 jar 的 `META-INF/MANIFEST.MF` 主类为 `net.md_5.bungee.Bootstrap`，无 `plugin.yml` / `bungee.yml`，它是 Lightfall/BC 代理服务端本体，不是额外需要放入代理 `plugins/` 的 BC 端插件。已有 Lightfall runtime smoke 覆盖其本体兼容；只有用户后续提供真正带 `bungee.yml`/`plugin.yml` 且会影响 `ServerConnectEvent`、plugin message channel、转服命令、routing、权限/命令别名、代理加载顺序或共享配置的代理插件时，才需要追加 `Lightfall + LmCoreWaterfallBridge + 该插件` 共存 smoke。
-
-2026-06-22 已补 1.20.1 EconomyService 只读适配路径：新增 `/lmcore economy selftest <玩家> [currency...]`，默认检查 `vault`、`player_points`、`player_currency:money`，只读取 provider 可用性、余额和 `has(0)`，不调用 `withdraw` / `deposit` / `set`。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会自动启用 `runEconomySmoke`，在 `cell-06` 验证 `Economy selftest PASS`，并确认 `player_currency:money` 为 `provider=player_currency` 且 `available=true`。后续同日已补 Vault + XConomy provider present 和临时 `PlayerPoints-3.2.5.jar` fixture present，均通过只读 selftest；该命令仍不扣款、不发钱。收尾复查 `cell-06` 已停止，端口 `25615/38130/38131` 无监听，临时 MySQL client ini 无残留。
-
-2026-06-22 已补 1.20.1 ChatService Bukkit fallback 路径：新增 `ChatSelftestResult`、`ChatService.selftestBukkitFallback(...)` 默认方法和 `/lmcore chat selftest <玩家> [message...]` 诊断命令；`DefaultChatService` 会临时注册 fallback listener，触发 Bukkit `AsyncPlayerChatEvent` 探针，然后只注销该临时 listener，不影响现有 capture 注册。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会自动启用 `runChatSmoke`，在 `cell-06` 验证 `Chat selftest PASS`、`PlayerChat=missing`、`bukkit-fallback=true`、`captured=true`、`type=PUBLIC` 和探针 message。后续同日已补 PlayerChat present 反射事件路径，临时安装 `PlayerChat-3.3.3.jar` 后 `/lmcore chat playerchat-selftest` 覆盖 channel/tell 两类事件。收尾复查 `cell-06` 已停止，端口 `25615/38130/38131` 无监听，临时 MySQL client ini 无残留。
-
-2026-06-22 已补 1.20.1 PlayerState V2 本体 save/flush/release 路径：新增 `PlayerStateSelftestResult`、`PlayerStateSyncService.selftest(...)` 默认方法和 `/lmcore playerstate selftest <玩家|UUID> [timeoutMillis]` 诊断命令；`DefaultPlayerStateSyncService` 会懒注册并复用内部 `LmCore/lmcore-selftest` handle，执行 `ensureLoaded -> setSnapshot -> save -> flush -> release`，直查 `lmcore_player_state_selftest` 临时 marker 是否持久化，并按 marker 清理测试行。selftest 不调用 `releaseAll`，不会释放同玩家的业务 handle；命令走异步调度，避免主线程阻塞。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会自动启用 `runPlayerStateSmoke`，在 `cell-06` 验证 `PlayerState selftest PASS`、`state-key=lmcore-selftest`、`ensure=READY`、`save=SUCCESS`、`flush=true`、`release=true`、`persisted=true`、`cleanup=true`。收尾复查 `cell-06` 已停止，端口 `25615/38130/38131` 无监听，插件目录恢复为 `lm-core-1.1.0-SNAPSHOT.jar`、`PlaceholderAPI-2.11.6.jar`、`PlayerCurrency-1.3.0.jar`、`经济-Vault.jar`，`%TEMP%` 无 `lmcore-mysql-client-*.ini` 残留。
-
-2026-06-22 已补 1.20.1 Runtime 全能力基础 smoke：新增 `/lmcore runtime selftest <玩家>`，命令覆盖 `ExpressionService`、`RuleService`、`ActionService.validate`、`CostService.validate`、`RewardService.validate`、`ExecutionService.validate/execute` 和 unsupported execution 阻断。selftest 在经济 provider 可用时只走 validate 解析经济 step，不调用 `charge/grant/execute` 扣款或发奖；唯一可见副作用是一条安全玩家 message。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -UseDevStackConfig` 现在会自动启用 `runRuntimeSmoke`，在 `cell-06` 验证 `Runtime selftest PASS`、`expression=true`、`rule=true`、`action.validate=true`、`cost.validate=true`、`reward.validate=true`、`execution.validate=true`、`execution.execute=true`、`unsupported-blocked=true`、`side-effects=message-only`。验证已执行：PowerShell AST `errorCount=0`；`mvn "-Dtest=LmCoreCommandTest,DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,DefaultCostAndRewardServiceTest,DefaultExecutionServiceTest" test` 通过 47 tests；`mvn test` 通过 137 tests；`mvn package -DskipTests` 通过；dev-stack preflight 通过；`cell-06` diagnostics 返回 `ok=true`、`details.runRuntimeSmoke=true`。收尾复查 `cell-06` 未运行，端口 `25615/38130/38131` 无监听，`%TEMP%` 无 `lmcore-mysql-client-*.ini` 残留。
-
-2026-06-22 已补 1.20.1 适配器 present 路径：新增 `/lmcore chat playerchat-selftest <玩家> [message...]`，覆盖 PlayerChat `PlayerChannelChatEvent` / `PlayerChannelTellEvent` 反射事件路径。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 新增 `-ExtraPluginJars`、`-RunPlayerChatPresentSmoke`、`-ExpectVaultPresent`、`-ExpectPlayerPointsPresent` 和 `-SkipChatSmoke`；其中 `-SkipChatSmoke` 用于 PlayerChat present 专项，因为原 fallback smoke 的判据要求 `PlayerChat=missing`。运行态证据：`cell-06` 已通过 Vault + XConomy provider present 的 `-ExpectVaultPresent`；临时安装 `F:/minecraft/server/paper-1.12.2/plugins/PlayerPoints-3.2.5.jar` 后 `-ExpectPlayerPointsPresent` 通过；临时安装 `F:/minecraft/server/paper-1.12.2/plugins/PlayerChat-3.3.3.jar` 后 `-RunPlayerChatPresentSmoke -SkipChatSmoke` 通过，断言 `PlayerChat selftest PASS`、`PlayerChat=available`、`channel=true`、`type=CHANNEL`、`tell=true`、`type=TELL`。bridge wrapper 也已补 modern timeout 下传契约：共享 `Run-TestCellBcSmoke.ps1` 暴露 `-ConnectToBcTimeoutSec` 且默认保持 45 秒，`Invoke-WaterfallBridgeSmoke.ps1 -BackendProfile modern-1201 -UseTestCellBc` 下传 10 秒；modern dry-run JSON 含 `connectToBcTimeoutSec=10`、`connectToBcTimeoutSecPending=false`、`connectToBcTimeoutSecStatus=supported`。本轮封口验证 worker 已复跑 `mvn test` 通过 138 tests，`scripts/Test-WaterfallBridgeSmoke.ps1` 通过，`git diff --check` 通过且只有 LF/CRLF warning。收尾复查此前已确认 `cell-06` 未运行，端口 `25615/38130/38131` 无监听，临时 PlayerChat/PlayerPoints jar 与 `%TEMP%/lmcore-mysql-client-*.ini` 无残留。
-
-2026-06-22 已补首个真实下游业务 handle 的 1.20.1 e2e 样本：`scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 新增 `-RunLMMasterLootSmoke`，在 `cell-08` 临时部署 `F:/mcplugins/LMMasterLoot/target/masterloot-1.1.0.jar` 与 `F:/360下载/PlaceholderAPI-2.11.6.jar` 后返回 `ok=true`。命令链覆盖 `/lmml list`、`/lmcore playerstate status bot_player`、`/lmml count bot_player test reset`、`/lmml count bot_player test add 1`、`/lmml count bot_player test add 0`，并直查 MySQL `lmml_player_state` 断言 `draw_count=1`。首次运行发现 LMMasterLoot `plugin.yml` 的 `api-version: '1.12'` 会让 Arclight/Paper 1.20.1 报 `Unsupported API version 1.12`，已在 LMMasterLoot 仓库删除该行；`LmCore-v2 mvn package -DskipTests`、`LMMasterLoot mvn package -DskipTests`、`LMMasterLoot mvn test` 均通过。该 smoke 证明 `LMMasterLoot/masterloot-player-state` 真实 handle 在 1.20.1 下可通过 LmCore PlayerState 持久化；GUI 抽奖/扣款/发奖/claimed/win_records 已在后续 `Invoke-LMMasterLootGui1201Smoke.ps1` 专项补齐。收尾复查 `cell-08` 无进程、无端口监听、无 lease，临时业务 jar 与 `%TEMP%/lmcore-mysql-client-*.ini` 无残留，诊断库已删除。
-
-2026-06-22 已补 LMMasterLoot 1.20.1 GUI 抽奖完整闭环：`F:/mcplugins/LMMasterLoot/scripts/Invoke-LMMasterLootGui1201Smoke.ps1 -CellId cell-08 -SkipBuild -Json` 返回 `ok=true`。该 smoke 先构造受控 `gui1201` 奖池，再覆盖 `/lmcore status`、`/lmml list`、`/lmcore playerstate status bot_player`、`/ply set/look`、GUI 列表 slot 10、奖池 GUI slot 39、PlayerCurrency 扣款 `100 -> 90`、`DIAMOND` 奖励入背包、`lmml_player_state.draw_count=1`、`lmloot_claimed_records.claimed_count=1` 与 `lmloot_win_records` 记录数 `1`。验证过程中确认 PlayerCurrency 1.3.0 在 Arclight 1.20.1 下 SQLite 写入会触发 Hikari 连接池超时；脚本已改为临时把 `plugins/PlayerCurrency/storage.yml` 指向 dev-stack MySQL，并在 cleanup 恢复整个 `plugins/PlayerCurrency` 目录。收尾复查 `cell-08` 无 lease，端口 `25635/38150/38151` 无监听，PlayerCurrency `storage.yml` 已恢复 SQLite，诊断库和临时 MySQL client ini 均删除。
-
-2026-06-22 13:45 续做刷新：当前脏工作树重新跑通 `mvn test`（147 tests）、`mvn -f waterfall-bridge/pom.xml test`（13 tests）、`mvn package -DskipTests`、`scripts/Test-WaterfallBridgeSmoke.ps1` 和 `git diff --check`（仅 LF/CRLF warning）。`scripts/Test-WaterfallBridgeSmoke.ps1` 新增 modern `source-timeout` dry-run 契约断言，覆盖 source no-ack 故障注入、`proxyTimeoutMs=1000`、`ConnectToBcTimeoutSec=10` 和 `PlaceholderAPI*.jar` 依赖预览，防止后续 bridge wrapper 回退。同期 dev-stack preflight 正常，`cell-06` diagnostics 以 `scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-06 -CellConfigPath F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/cells-1201.json -SkipBuild -UseDevStackConfig -Json` 返回 `ok=true`，并覆盖 Redis/Runtime/PlayerState/config defaults/Chat/Item/Economy 基础矩阵；cleanup 显示部署恢复、cell stop/release、诊断库删除和临时 MySQL ini 删除均成功，独立复查端口 `25615/38130/38131` 无监听、无匹配 test-cell 进程。
-
-# 2026-05-06 P1/P2 内部重构收口
-
-本轮按 P/G/E 多 agent 计划完成 `PlayerState -> Command -> Database` 三块内部结构拆分，目标是降低大类职责而不改变运行合同。
-
-- PlayerState：新增 `PlayerStateCoordinatorSchema`、`PlayerStateOperationQueue`、`PlayerStateSessionRepository`，`DefaultPlayerStateSyncService` 仍保留 facade、handle 编排、transfer fail-closed、dirty 保存和 reaper 聚合；本轮未抽 `DefaultPlayerStateHandle`。
-- Command：`LmCoreCommand` 收缩为 `/lmcore` 单入口 router，新增 `LmCoreCommandContext`、`LmCoreSubCommand` 和各子命令类；`LmCorePlugin` 仍只注册同一个 executor/tab completer。
-- Database：新增 `DatabaseProfileSettings`、`DatabaseProfileState`、`DatabaseProfileLoader`、`DatabaseProfileFactory`，`DefaultDatabaseService` 保留 `synchronized reload`、`volatile` 状态发布、fallback 和状态消息 facade。
-- 范围约束：未修改 `cc.mcstory.lmcore.api.*`、`config.yml`、`plugin.yml`、`waterfall-bridge/**`；未做 Economy provider 策略化或 Execution step handler 策略化。
-- 验收：`cmd.exe /d /s /c "mvn test"` 通过 121 tests；`cmd.exe /d /s /c "mvn -f waterfall-bridge/pom.xml test"` 通过 10 tests；`git diff --check` 通过，仅有 Git CRLF 提示。
-- 未验证：本轮按计划没有运行 `mvn package`，因此没有复制新 jar 到本地测试服，也没有做 test-cell 运行态 smoke。
+工作源分支为 `codex/lmcore-bridge-security`，2026-09-05 按用户授权将已提交安全分支和本次转服 API 配套快进合入本地 `main`。工作树继续保留未提交的 Redis/PlayerState/chat/Gson、构建配置和其他知识记录改动。PlayerWorldsPro 1.12.2 需要一个公共、签名且可确认结果的后端到代理转服能力，以支持唯一家园归属和目标服故障回退。
 
 # 当前目标
 
-PlayerState V2 已从单服业务试点推进到真实多服业务专项，并已补上同一玩家、同一 source/target 中两个业务 handle 并存的 BC smoke。当前多服矩阵已经覆盖：
-
-- `LmWiki`：图鉴进度跨服 transfer / READY 恢复。
-- `LMMasterLoot`：source 抽奖、claimed 原子占位、target 转服后二次尝试不超发。
-- `SkinWardrobe`：source 装备时装与变体、target 转服后玩家态 READY、业务 debug 可见装备状态、SQL 装备行保持一致。
-- 多 handle 并存：同一玩家 `zzzderk` 在 `cell-02 -> cell-03` 同时启用 `LMMasterLoot/masterloot-player-state` 与 `LmSkinWardrobe/skin-wardrobe-player-data`，验证 transfer、READY、dirty 和数据库证据互不干扰。
-- `LMMasterLoot` 双服 claimed 并发：source 玩家 `zzzderk` 与 target 玩家 `zzztarget` 分别在 `cell-02` / `cell-03` 近同时点击同一个 `global-limit: 1` 奖励，最终 `claimed_count=1`、`win_records_summary=1`、两个玩家抽奖次数合计为 `1`。
-
-同时，本轮新增 `LmCore` runtime 规则计算与显式动作执行边界，作为下游插件共享的只读表达式、条件判断、经济/物品动作和玩家可见反馈执行基础设施。
+在不破坏既有 v4 bridge 安全边界和 PlayerState 转服屏障的前提下，提供 `ProxyTransferService`，让后端请求 Waterfall/Lightfall 将指定在线玩家连接到目标服，并明确成功、探测失败、连接超时、权限拒绝和停机结果。
 
 # 本次已完成
 
-- 新增 `ExpressionService` / `RuleService` / `ActionService` 公共 API：表达式和规则只读，动作必须由业务插件显式执行。
-- 新增 `CostService` / `RewardService` 公共 API：业务插件首选通过 `CostService.validate/charge` 做经济消耗，通过 `RewardService.validate/grant` 做经济/物品奖励；当前实现委托底层 `ActionService`。
-- 新增 `ExecutionService` 公共 API：业务插件可显式执行 `message`、`broadcast/messageAll`、`actionBar/actionBarAll`、`title/titleAll`、`sound`、`closeInventory` 和计划式 `delay`，请求同样要求 `source / reason / traceId`；`validate` 不产生副作用，`execute` 才发送消息、播放声音、关闭 GUI 或通过 scheduler 延后后续步骤。
-- 新增 `internal/runtime` 默认实现：支持 `formula`、`min/max`、`randomInt/randomDouble`、`weight`、`date/timestamp`、`papi`、`permission`、`balance`、`has`。
-- `ExpressionResult` 保留外部调用的原始表达式；`ActionService.validate` 不产生副作用；`execute` 会在校验通过后执行经济/物品动作，并按最终解析出的经济金额再次校验正数和余额，后续步骤失败时对已完成的经济扣款做 best-effort 退款。
-- `/lmcore runtime eval <玩家> <表达式>` 已作为只读诊断入口接入；`/lmcore status` 和 diagnostics 会输出 runtime 状态。
-- `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 已把 runtime eval 纳入真实 test-cell 诊断 smoke；脚本会临时给 bot 玩家写入 `ops.json` 并通过 snapshot 恢复，避免管理员诊断命令因权限不足误判。
-- `README.md`、`src/main/resources/config.yml`、`knowledge/05-current-focus.md` 已同步“表达式无副作用、消耗/奖励/动作显式执行”的边界。
-- `Lmshop` 已作为首个下游 runtime 接入样本：购买成交扣款从直接 `EconomyService.withdraw(...)` 迁移到 `CostService.charge(...)`，并通过 `PurchaseCostCharger` / `LmCorePurchaseCostCharger` 保持业务边界。
-- `Lmshop` 已接入 `ExecutionService` 作为购买成功后的可选玩家反馈：只在发货命令派发并写入 `DELIVERY_DISPATCHED` 后调用，适配器先 `validate(...)` 再 `execute(...)`，默认配置关闭，GUI/PAPI/token 渲染仍只读。
-- `LMMasterLoot` 已接入 `ExecutionService` 作为抽奖成功后的可选玩家反馈：只在真实发奖与中奖记录写入后调用，默认只开玩家 actionbar，稀有全员公告默认关闭。
-- `LmVIP` 已接入 `ExecutionService` 作为 VIP 成功路径玩家反馈：反射调用 LmCore 服务，只在充值入账、等级变化、奖励领取成功、手动权益刷新成功后触发，失败/重复/GUI/PAPI/预览路径不执行。
-- `LmBattlePass` 已接入 `ExecutionService` 作为通行证领奖成功反馈：只在领取记录保存成功后触发 `reward-claim`，先 `validate(...)` 再 `execute(...)`，产物 `plugin.yml` 已生成 `softdepend: LmCore`。
-- `LmQuestTracker` 已接入 `ExecutionService` 作为 Chemdah 任务完成反馈：只在 `QuestEvents.Complete.Post` 后触发，适配器先 `validate(...)` 再 `execute(...)`，配置支持 `source/reason/steps`，LmCore 缺失时降级为 no-op。
-- 2026-04-30 review hardening 已收口：`PlayerDirectoryService` 主线程不再直接做 bridge socket 查询，优先读 bridge cache 或本服 fallback 并异步刷新；`DefaultDatabaseService.reload()` 对配置未变且旧连接池可用的 profile 复用 `ProfileState`；PlayerState coordinator schema ready 状态提升到 service 级按数据库去重；`PlayerStateHandle` / `PlayerStateStore` Javadoc 明确 snapshot 是引用语义；AI HTTP 错误体截断到 500 字符。
-- 2026-04-30 Redis 事件总线补齐 wildcard topic：`RedisEventService.subscribe(...)` 的 topic 现在支持 `*` glob；无 `*` 保持大小写不敏感精确匹配，`player.*` 可收到 `player.login` / `player.server-change` 这类事件。dispatch 不再只查 envelope topic 的精确 bucket，而是遍历订阅桶后按 `RedisTopicRoutingRules.matches(...)` 过滤。
-- 2026-06-22 Redis 事件层新增 `/lmcore redis selftest [topic]` 诊断命令，作为 1.20.1 diagnostics 的真实 pub/sub 往返证据；命令只验证通用事件层，不承载业务 payload 语义。
-- 2026-06-22 PlayerState V2 新增 `/lmcore playerstate selftest <玩家|UUID> [timeoutMillis]` 诊断命令，作为 1.20.1 diagnostics 的本体 save/flush/release 证据；它使用内部 `lmcore-selftest` handle 和临时 marker 表，不释放业务 handle。
-- 新增 `scripts/Invoke-PlayerStateV2LmWikiBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2LmWikiBcHook.ps1`，把 `LmWiki` 作为首个真实业务多服 smoke 场景。
-- 扩展 `F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/Run-TestCellBcSmoke.ps1`：支持 before/after transfer hook、外部 prepare/restore 复用，以及 helper jar 清理等待/重试。
-- `LMMasterLoot` 仓库新增并跑通 `Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1` / hook：`cell-04 -> cell-03`，source 抽中 `BC_LIMITED_REWARD`，target 可见 `draw_count=1`，二次尝试后 `claimed_count=1`。
-- `SkinWardrobe` 仓库新增并跑通 `Invoke-PlayerStateV2SkinWardrobeBcSmoke.ps1` / hook：`cell-04 -> cell-03`，source `/sw give` + `/sw selectvariant ... black` 后转服，target `/sw debug` 与 PlayerState 诊断均通过，SQL 证据为 `lmsw_player_equipped / E5B8BDE5AD90 / test_hat_20260101_variant / black`。
-- `LmCore-v2` 新增 `scripts/Invoke-PlayerStateV2MultiHandleBcSmoke.ps1` 和 `scripts/Invoke-PlayerStateV2MultiHandleBcHook.ps1`，把 `LMMasterLoot` 与 `SkinWardrobe` 放进同一个 BC/test-cell 场景验证。
-- 多 handle smoke 已通过 `cell-02 -> cell-03`：source 侧 `registered-handles=2, ready=2`，target 侧经 `/sw debug` 与 `/lmml count` 触发业务加载后两个 handle 均为 `local=READY, dirty=false`，transfer history 中两个 plugin/state key 均为 `state=COMMITTED`。
-- 修复 `DefaultPlayerStateSyncService` 的保存契约缺陷：`saveNow()` / `prepareTransferNow()` 在保存过程中如果业务再次 `setSnapshot()`，提交旧 snapshot 后不再无条件清掉 dirty，而是按 `entry.snapshot != snapshot` 保留下一次保存需求。
-- `LMMasterLoot` concurrent claimed smoke 已通过真实双服双玩家近同时点击；该专项同时验证了 LmCore PlayerState 在并发抽奖、target release 与 source transfer 后没有吞掉 dirty。
-- 支持 `LmSquad` 1.20.1 / Arclight smoke 时，修复 `DefaultCompatService` 对 `Material.matchMaterial(...)` 的空值/旧材质名兼容：Arclight 1.20.1 对旧材质名可能直接抛 NPE，现在会安全回退到 fallback。
-- 1.20.1 / Lightfall 多智能体开发已收口：Bukkit 本体运行兼容诊断和 bridge 代理 runtime identity 均有测试覆盖；`F:/360下载/lightfall (1).jar` 静态检查确认当前 bridge 依赖的 Bungee/Waterfall API 仍存在，暂不需要 Lightfall 专属依赖或分体产物。
-- 新增 `knowledge/11-runtime-extension-contract.md` 和 `knowledge/12-runtime-execution-module.md`：自定义变量继续走 `ExpressionService.registerProvider(...)`；内置 `ExecutionService` 只做安全玩家可见动作；`delay` 只通过 Bukkit scheduler 延后后续步骤；任意 console/op/command/chat/kick/stp 默认不开放。
-- 本轮继续收口 `Lmshop` Sprint 2：`cell-02` 曾阻塞在 BlackBoxPro action relay；随后使用 `cell-05` 重跑，relay 健康、分类 PAPI token parse 无副作用、Vault 实付、`player_currency:gold` 实付、PlayerPoints 余额不足失败和重复 token 拒绝均有运行态证据。测试后已恢复临时 jar/config/SQLite/DB 记录并释放 `cell-05`。
-- 2026-04-30 已在 `cell-01` 继续补齐首批下游 `ExecutionService` 运行态验收：`Lmshop` 命令购买成功反馈、`LmVIP` 充值/领奖反馈、`LmBattlePass` GUI 领奖反馈、`LMMasterLoot` GUI 抽奖反馈均有真实触发证据；`LmQuestTracker` 只覆盖 validate/open/debug 只读路径无副作用，真实 Chemdah 完成反馈因缺少可控完成 fixture 标记为 `BLOCKED`。
-- 本轮没有扩展 `LmCore-v2` 新能力，没有开放任意命令、OP、权限组、经验、自定义 action provider 或跨服传送；验收范围只限已接入插件的玩家可见反馈链路。
-- 2026-05-01 第二批下游分批接入已完成运行态 smoke：`LmSkillView` 在隔离 worktree 完成技能升级成功反馈接入并于 `cell-01` 验证真实 `/upgrade codex_skill3` 成功路径触发 `LMEXEC SKILL skill=codex_skill3 level=2`；重复升级返回“技能已达最高等级”且未再次触发反馈。`LmPlayerTalent/taboolib-poc` 完成 GUI 按钮成功反馈接入并于 `cell-01` 验证真实 `/lmpt open`、slot 13 放入 `DIAMOND_SWORD`、点击 slot 15 成功路径触发 `upgrade-success` 与 `LMEXEC TALENT button=upgrade item=DIAMOND_SWORD`；无输入失败路径未触发新反馈。两者默认配置仍关闭，均只在真实成功路径后 `validate(...) -> execute(...)`。
-- 2026-05-01 第二批分支已收口：`LmSkillView` 的 `codex/lmcore-exec-feedback-lmskillview` 已快进合并到 `main`，隔离 worktree 已移除，功能分支已删除；`LmPlayerTalent` 的 `codex/lmcore-exec-feedback-lmplayertalent` 已快进合并到 `main` 并删除。合并后分别重跑 `LmSkillView mvn test && mvn package -DskipTests` 与 `LmPlayerTalent/taboolib-poc gradlew.bat build --rerun-tasks`，均通过。
-- 2026-05-01 只读评估结论：`LmRandomDungeon` 与 `Lmwiki` 技术上适合后续接入 `ExecutionService`，但当前各自有未提交主线改动并覆盖同一批入口文件，本批延后，不把它们写成已接入。
+- 新增公共 `ProxyTransferService` / `ProxyTransferResult`，通过 `LmCoreApi.proxyTransfers()` 和 Bukkit ServicesManager 暴露。
+- bridge v4 新增签名操作 `OP_TRANSFER_PLAYER=3`；请求和响应继续绑定 operation、serverId、timestamp、nonce、HMAC，并沿用防重放缓存。
+- 代理验证请求后端当前确实持有玩家连接，再检查目标服存在和 `ServerInfo.canAccess(player)`，防止其他子服任意转移玩家。
+- 新增 `ProxyTransferCoordinator`：目标服先 ping，默认 2 秒探测超时；发起连接后等待最多 10 秒，以目标服 `ServerConnectedEvent` 作为成功依据。
+- 与 PlayerState transfer barrier 兼容：第一次 `ServerConnectEvent` 被屏障取消并准备状态时，pending route 保留，只有最终成功连接目标服才返回成功。
+- 目标服已关闭、ping 失败、连接未完成、玩家掉线或 bridge 停机时返回结构化失败；协调器不主动断开玩家源服连接，也不执行自动重试。
+- 后端 bridge 读取超时默认 15 秒，覆盖代理 2 秒探测 + 10 秒连接窗口；service shutdown 后拒绝新请求。
+- 新增可测试的 pending route 状态边界，覆盖成功、连接超时、探测超时、玩家掉线及迟到事件不能反转最终结果。
+- 新增本地 socket 签名回环测试，完整验证后端请求字段、转服签名、代理响应字段顺序、nonce 绑定和响应验签。
 
 # 已确认事实
 
-- 本阶段继续 Maven，不迁 Gradle。
-- 本次新增 runtime public API；2026-06-22 为 PlayerState V2 增加了兼容性默认方法 `PlayerStateSyncService.selftest(...)` 和结果对象 `PlayerStateSelftestResult`，用于运维诊断；业务接入合同仍以 `register/ensureLoaded/snapshot/setSnapshot/save/flush/release` 为主。
-- BC / Forge / 1.12.2 连接动作继续使用 `localhost:25645`。
-- 多服 smoke 均复用 BlackBoxPro BC/test-cell 基础设施，不手写平行启动系统。
-- hook 输出需要保持 ASCII/摘要化；中文断言值不能进入跨脚本 JSON，否则 Windows 编码边界会破坏父脚本 JSON 解析。
-- 多 handle 场景只在 smoke 临时 cell 配置里把 transfer barrier 超时提高到 `30000ms`；仓库默认配置不变。原因是两个业务插件同时写入和转服时，`5000ms` 容易误伤 target 首次加载。
-- `SkinWardrobe` 当前没有 PlayerJoin 自动 ensure；target 侧需要先用 `/sw debug` 触发业务加载，再做双 handle READY 断言。这是业务接入行为观察点，不是 `LmCore-v2` public API 变更。
-- `LmCore-v2 mvn package` 曾在全量测试中命中一次 `releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 时序失败；单测复现和随后全量 `mvn package` 均通过，当前先记录为测试时序抖动观察点。
-- `DefaultPlayerStateSyncServiceTest.snapshotUpdateDuringInFlightSaveIsPersistedByNextSave` 已覆盖保存中再次更新 snapshot 的 dirty 保留场景。
-- 2026-04-28 已按顺序复核 `LmAiSupport`、`LmAuditWatch`、`LmPlayerTalent`、`Lmshop`、`LmWeChat`、`xchat`：这些插件即使有数据库或持久化需求，也不应为了“有数据库”强行接入 PlayerState V2。PlayerState V2 只接“玩家个人可变状态 + 跨服会话一致性”，审计流水、订单/限购、聊天/好友、知识库、token、presence 和目录投影继续以业务数据库、Redis 或现有服务为真相源。
-- 2026-04-28 基础能力优先接入计划已按顺序收口：`LmAiSupport`、`LmAuditWatch`、`Lmshop` 继续通过本地 Maven 坐标消费 `cc.mcstory:lm-core:1.1.0-SNAPSHOT`，该坐标已由 `LmCore-v2 mvn clean install -DskipTests` 更新；`LmWeChat` 与 `xchat` 的本地 systemPath 已切到 `F:/mcplugins/LmCore-v2/target/lm-core-1.1.0-SNAPSHOT.jar`；`LmPlayerTalent/taboolib-poc` 保持无 `LmCore`、无 `Vault`、无 `PlayerPoints`。
-- 本轮基础能力接入没有新增任何 `PlayerStateHandle`。运行态复核中 `/lmcore status` 仍显示 `Player state sync: registered-handles=0, ready=0`，符合“基础服务先接，玩家状态后续按真实需求专项接入”的边界。
-- 2026-04-28 已追加 `LmVIP` 基础能力接入验证：`LmVIP` Gradle 编译依赖通过本地 Maven 坐标 `cc.mcstory:lm-core:1.1.0-SNAPSHOT` 消费 `LmCore-v2`，运行时仍依赖插件名 `LmCore` 与 `LuckPerms`，数据库继续走业务表 `lmvip_*`，不新增 `PlayerStateHandle`。
+- 主模块 `mvn.cmd clean package` 通过，193 tests，Java 8 编译和 shaded JAR 成功。
+- Waterfall bridge `mvn.cmd clean package` 通过，42 tests，Java 8 编译和代理 JAR 成功。
+- 主产物：`target/lm-core-1.1.0-SNAPSHOT.jar`；代理产物：`waterfall-bridge/target/lm-core-waterfall-bridge-1.1.0-SNAPSHOT.jar`。
+- `ProxyTransferService`、`DefaultProxyTransferService`、`ProxyTransferCoordinator` class major version 均为 52。
+- PlayerWorldsPro 使用反射适配该 API，因此自身不需要编译或打包 LmCore 类；部署时仍需每个 Bukkit 子服安装主 LmCore JAR，代理只安装 bridge JAR。
 
 # 待验证点
 
-- `LMMasterLoot` 已覆盖转服后二次尝试不超发和两个后端近同时点击不超发；尚未做多轮 / 更多玩家 / 长时间 claimed 压测。
-- `SkinWardrobe` 已覆盖命令驱动的跨服装备状态恢复；Germ GUI 跨服打开后的预览截图和变体按钮 hit-test 仍是后续专项。
-- `LmWiki` 的 YAML legacy 迁移真实 test-cell 场景未单独覆盖。
-- runtime 第三阶段已开放安全 `ExecutionService` v1，并补齐 `messageAll/msgAll`、`actionAll/actionbarAll`、`titleAll` 这类低风险全员可见反馈；本轮已补计划式 `delay`，仅通过 Bukkit scheduler 延后后续步骤，不阻塞线程。尚未开放命令奖励、权限组、经验奖励、自定义动作注册、业务插件自定义动作 provider 和跨服传送。
-- `Lmshop` 首个下游接入仍是 partial pass：分类 PAPI token、Vault、`player_currency:gold`、PlayerPoints 余额不足已经在 `cell-05` 覆盖；2026-04-30 `cell-01` 命令购买成功反馈也已验证；真实 Germ 坐标点击仍未触发 `clickDos`，发货命令内部成功判定也尚未关闭。
-- `LmVIP`、`LmBattlePass`、`LMMasterLoot` 的 `ExecutionService` 成功路径已有 test-cell 运行态证据；重复订单、重复领取或只读打开路径未观察到二次反馈副作用。
-- `LmQuestTracker` 的 validate/open/debug 只读路径未触发 `LMEXEC QUEST`；真实 Chemdah 完成事件反馈尚缺稳定 fixture，因此保持 `BLOCKED`，不能写成完成。
-- `LmSkillView` 与 `LmPlayerTalent/taboolib-poc` 已在 `cell-01` 开启临时 `execution-feedback.enabled=true` 完成运行态 smoke，并已合并回各自主线；成功路径触发玩家可见反馈，重复/失败路径未观察到反馈副作用。`LmSkillView` 本轮使用测试服临时最小配置绕过 cell 内旧配置 YAML 解析问题，结束后已恢复原配置。
-- `LmRandomDungeon` 后续接入前需先提交或收口 Sprint 16 模板点编辑器改动；`Lmwiki` 后续接入前需先提交或收口 PlayerState V2 改动。
-- 本轮 review hardening 已完成单元级验证，尚未做真实 Waterfall bridge socket、真实 AI 接口或 test-cell 运行态 smoke；如果要发测试服，再按部署流程另跑 runtime smoke。
-- Lightfall bridge 已完成静态 API 检查、单元测试、package、显式部署 profile、dry-run checklist、真实代理 `cell-02 -> cell-03` 转服 smoke，以及 1.20.1 modern 后端 `cell-06 -> cell-07` 的 success / source-timeout 核心转服屏障 smoke；本轮 Redis selftest 是 Bukkit 本体能力证据，不需要 bridge 改动或重复 bridge smoke。
-- 是否把多 handle BC smoke 收进 release smoke 的慢速可选阶段仍未定，默认不进入快速路径。
-- 是否给 `SkinWardrobe` 增加 PlayerJoin 自动 ensure 需要回到该业务仓库单独评估。
+- Waterfall + 两个 CatServer 1.12.2 后端的 API 转服、启用的 PlayerState 屏障和最终连接已通过；PlayerWorldsPro `/pwp home` 到达后业务执行、真实状态数据完整性和 Lightfall 对应链路仍待验证。
+- 目标服探测前已关闭时，已验证 `TARGET_UNAVAILABLE` 且源服会话保持；ping 后连接阶段失败、连接超时、连接中玩家断开及代理停机仍缺真实故障注入证据。
+- 如果玩家已经收到目标服 `ServerConnectedEvent` 后目标服再崩溃，本 API 已经返回成功；之后由代理 fallback/priorities 策略处理，不承诺回到原服。
+- bridge v4 和新增操作要求 Bukkit LmCore 与 Waterfall bridge 成对升级；旧版本混用会因协议版本或操作码不匹配而失败关闭。
+- 跨主机 mTLS、Redis ACL/TLS、网络隔离和生产 secret 管理仍是部署增强，不在本次业务 API 内。
 
 # 当前结论
 
-PlayerState V2 现在已有三条真实业务多服 e2e 样本、一个真实多 handle 并存样本，并已通过 `LMMasterLoot` 真实双服 claimed 并发样本。runtime 公共底座已补上真实 test-cell 命令 smoke，第二阶段 `CostService` / `RewardService` 已进入 action-backed MVP；第三阶段已新增安全 `ExecutionService`，默认仍不开放任意命令执行。`delay` 只作为安全编排步骤，原始返回值只代表前置步骤和计划接受，延迟后的失败走日志。已完成运行态验收的下游反馈链路包括 `LmVIP`、`LmBattlePass`、`LMMasterLoot`、`LmSkillView`、`LmPlayerTalent`，`Lmshop` 购买反馈通过但 Germ 真实点击仍阻塞，`LmQuestTracker` 真实完成事件因缺 fixture 保持 `BLOCKED`。
+2026-09-05 10:46 的真实 smoke 已通过：`cell-02 -> cell-03` 源服 API 返回 `OK`，代理连接目标服且目标服记录玩家登录。`ALREADY_CONNECTED`、`TARGET_NOT_FOUND`、目标端口关闭时的 `TARGET_UNAVAILABLE` 均通过。此前“bot 异常断开”归因已撤回：主要是测试脚本过早清理、probe 部署被通配符移除、后端桥接开关漏改和逐服认证配置缺失。可继续 PlayerWorldsPro 业务集成验收，尚不能据此宣称完整发布矩阵通过。
 
 # 下一步
 
-1. 如果继续 runtime 计划，优先收口 `Lmshop` Sprint 2 的真实 Germ 点击验收：当前 Germ 页面能打开并截图，但 `click_screen_at` / `move_mouse + click_mouse` 未触发 `clickDos`。支付矩阵和命令购买反馈已不再是当前阻塞。
-2. 为 `LmQuestTracker` 准备可控 Chemdah 任务完成 fixture，再验证 `QuestEvents.Complete.Post` 后的 `ExecutionService` 反馈；在此之前只能记录只读路径无副作用。
-3. 如继续 1.20.1 / Lightfall，当前主线已进入可选增强：更多生产下游/支付 provider GUI 闭环，以及用户真正的 BC 代理插件与 `LmCoreWaterfallBridge` / Lightfall 共存验证。`F:/360下载/lightfall (1).jar` 是代理服务端本体，不是额外代理插件。`cell-06 -> cell-07` 的 Lightfall modern success / source-timeout 已通过，PlaceholderAPI present、Redis pub/sub selftest、Runtime selftest、PlayerState V2 本体 selftest、配置默认值迁移、ItemService native/missing smoke、NeigeItems 1.14.27 raw params fixture、NeigeItems-Kotlin 1.21.151 Arclight latest api-incompatible 负向 fixture、Paper 1.20.1 + NeigeItems 1.21.151 真实发放 smoke、Economy readonly smoke、Vault/XConomy provider present、PlayerPoints fixture present、Chat fallback 和 PlayerChat present 反射事件均已通过，LMMasterLoot 1.20.1 `/lmml count` handle 与 GUI 抽奖闭环也已通过。2026-06-22 17:21 已刷新最终 Maven/脚本门禁并更新 README 支持声明。
-4. 如继续做 `LMMasterLoot`，优先补多轮 / 更多玩家 claimed 压测、更多真实奖池资源审阅，以及观察 GUI 剩余数量刷新。
-5. 单独评估 `SkinWardrobe` 是否需要 PlayerJoin 自动 ensure，避免 target 首个业务命令才触发玩家态加载。
-6. 单独复核 `DefaultPlayerStateSyncServiceTest.releaseAllTimeoutDoesNotDeleteSessionAfterBlockedDeleteCompletes` 的时序稳定性，避免偶发失败影响后续自动 smoke。
-7. 如继续找下一批 V2 接入对象，优先从任务进度、等级、解锁、统计值这类玩家个人 snapshot 插件筛选；不要把“需要数据库”的插件自动列为 PlayerState 候选。
+1. 动作 -> 复用本次 Waterfall 双服 smoke；验证 -> 同时检查源服 API 返回与目标服真实登录，不能把共享机器人 HTTP relay 成功当成目标服到达证据。
+2. 动作 -> 从 A 调用 PlayerWorldsPro `/pwp home` 转到 B；验证 -> 代理日志先通过 PlayerState 屏障，再出现 B 的 `ServerConnectedEvent`，后端 API 返回 `OK`。
+3. 动作 -> 补 ping 后连接前关闭 B、连接过程中断开玩家；验证 -> 得到 `CONNECT_TIMEOUT`/`CONNECT_FAILED`、`PLAYER_OFFLINE`，且不出现错误的成功响应。探测前目标服已关闭用例已通过。
+4. 动作 -> 观察目标服已连接后立即崩溃；验证 -> 记录代理 fallback 行为并据此决定是否需要额外产品级提示或恢复策略，不在 API 内盲目自动重试。
+5. 动作 -> 后续按用户授权推送或发布；验证 -> 不包含保留的无关脏改动，发布前补齐上述业务与故障用例。
 
 # 验证记录
 
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=RedisTopicRoutingRulesTest,DefaultRedisEventServiceTest" test` 通过，3 tests；覆盖 exact topic 不误匹配、`player.*` wildcard 匹配、dispatch 同时投递精确订阅和 wildcard 订阅。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，112 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultPlayerDirectoryServiceTest" test` 通过，3 tests；新增回归覆盖主线程 cache/local fallback、bridge 关闭时走注入 local source、异步 refresh 调度失败后可重试。
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultPlayerDirectoryServiceTest,DefaultDatabaseServiceTest,DefaultAiServiceTest,DefaultPlayerStateSyncServiceTest" test` 通过，51 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，110 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExecutionServiceTest" test` 通过，9 tests；覆盖 validate 不发消息、execute 发送 message/actionbar/title/sound/close、broadcast 和 `messageAll/msgAll` 无玩家上下文发送给在线玩家、`actionAll/titleAll` 全员发送、`[console]` 解析后 validate 明确失败且无副作用、`[delay]` validate 不调度、execute 只立即执行前置步骤并把后续放入 scheduler、非法 delay 无副作用失败、scheduler 异常被包装为失败结果而不是向业务插件抛出。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，104 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，104 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultExpressionServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，21 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，93 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，93 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
-- `F:/mcplugins/LmCore-v2`: `mvn "-Dtest=DefaultCostAndRewardServiceTest,DefaultRuleAndActionServiceTest,LmCoreCommandTest" test` 通过，18 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn test` 通过，95 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，95 tests，并复制 `LmCore.jar` 到 `F:/minecraft/server/paper-1.12.2/plugins`。
-- `F:/mcplugins/LmCore-v2`: 新增 `knowledge/11-runtime-extension-contract.md`，本轮为文档合同变更，未新增 runtime 第三阶段代码。
-- `F:/mcplugins/LmCore-v2`: `scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-04 -SkipBuild -Json` 通过，`ok=true`；`lmcore status`、`lmcore playerstate schema`、`lmcore runtime eval zzzderk {formula:100+20}` 三个命令均通过，runtime eval 返回 `value=120`，cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
-- `F:/mcplugins/Lmshop` closeout 复测尝试：`cell-02` 临时同步当前 `LmCore.jar` / `LmShopBridge.jar`、临时调整 `PlayerCurrency` 和商城测试配置后，服务端启动到 `LmCore runtime: costs=enabled, rewards=enabled` 且 economy providers 为 `[vault, player_points, player_currency]`；随后 BlackBoxPro `query_player_state` relay 超时，脚本在进入 PAPI/payment 命令前超时。已 stop + restore + release，端口 `25575/38090/38091` 无监听。
-- `F:/mcplugins/Lmshop` relay 探针：在不改文件的情况下执行 `Invoke-TestCell.ps1 -Mode ensure -CellId cell-02 -SkipRelayCheck` 后，`chat_command` / `query_chat_history` 探针仍超时；已 stop + release，端口 `25575/38090/38091` 无监听。
-- `F:/mcplugins/Lmshop` `cell-05` closeout retest：relay `query_player_state` / `chat_command` / `query_chat_history` 均通过；`/papi parse zzzderk %lmshop_category_slot_1_payment_2_buy_token%` 返回 token 且订单仍为 0；Vault 实付生成 `#1 [DELIVERY_DISPATCHED] category / quantum_solar / vault 10` 且 `money` 余额 `100 -> 90`；`player_currency:gold` 实付生成 `#2 [DELIVERY_DISPATCHED] category / quantum_solar / player_currency:gold 5` 且 `gold` 余额 `100 -> 95`；PlayerPoints 为 0 时购买 slot2 返回“余额不足”，订单仍只有两条成功派发记录；重复 gold token 被拒且订单数量不变。
-- `F:/mcplugins/Lmshop` `cell-05` cleanup：已 stop + release，`25605/38120/38121` 无监听；临时 active `LmShopBridge.jar` 已删除，`LmCore/config.yml`、`LmShopBridge` 数据目录、PlayerCurrency/PlayerPoints SQLite、`ops.json` 均恢复；本轮本地 dev DB 生成的 Lmshop 测试订单 `#1/#2` 已删除。
-- `F:/mcplugins/Lmshop` 2026-04-30 `cell-01` ExecutionService runtime：`/papi parse zzzderk %lmshop_category_slot_1_vault_buy_token%` 返回 token 后订单仍为 0；`/lmshop buy 1 vault <token>` 后出现 `LMEXEC SHOP order=3 currency=vault amount=10`、actionbar `购买成功 quantum_solar / 10 vault`，订单 `#3 [DELIVERY_DISPATCHED] category / quantum_solar / vault 10`。Germ 页面可见并截图，但坐标点击未触发 `clickDos`，订单仍为 0，因此 Germ 点击仍是 `BLOCKED`。
-- `F:/mcplugins/LmVIP` 2026-04-30 `cell-01` ExecutionService runtime：`/vipadmin season start exec-115938 Exec115938`、`/vipadmin points add zzzderk recharge 100 codex exec-order-115938 execution-smoke` 后出现充值成功提示和 actionbar；重复同 order 被判定重复且无第二次反馈；`/vip claim daily` 成功后出现领取成功 actionbar，重复领取只返回“已领取”且无第二次奖励反馈。
-- `F:/mcplugins/LmBattlePass` 2026-04-30 `cell-01` ExecutionService runtime：`/lmbp open` 后点击 GUI slot 10 首次领奖出现 `LMEXEC BP line=free level=1` 和成功提示；重复点击返回“你已经领取过这个奖励了”，未再次出现 `LMEXEC BP`。本轮观察到默认奖励命令里 `%player%` 未替换导致服务器提示找不到玩家，这是业务 reward 模板问题，不是 ExecutionService 边界问题。
-- `F:/mcplugins/LmQuestTracker` 2026-04-30 `cell-01` read-only runtime：`/lmquesttracker validate`、`/lmquesttracker`、`/lmquesttracker debug 1001` 未触发 `LMEXEC QUEST`；真实 Chemdah 任务完成事件未覆盖，原因是本轮缺少可控完成 fixture，状态为 `BLOCKED`。
-- `F:/mcplugins/LMMasterLoot` 2026-04-30 `cell-01` ExecutionService runtime：GUI 打开奖池后点击单次抽奖成功，出现中奖、奖励入背包、`LMEXEC LOOT reward=太阳能X lootbox=太阳能藏宝箱` 和 actionbar `Roll complete: 太阳能X`；稀有公告默认关闭未专项开启。
-- `C:/Users/Administrator/.codex/worktrees/lmskillview-exec-feedback` 2026-05-01 `cell-01` ExecutionService runtime：临时 `codex` 技能组与 item-cost 升级配置，`/upgrade codex_skill3` 成功后出现 `LMEXEC SKILL skill=codex_skill3 level=2`；重复 `/upgrade codex_skill3` 返回“技能已达最高等级”且未再次出现 `LMEXEC SKILL`。本轮 cell 内旧 `LmSkillView/config.yml` 有 YAML 解析问题，smoke 仅使用临时最小配置，cleanup 后已恢复原配置。
-- `F:/mcplugins/LmPlayerTalent` 2026-05-01 `cell-01` ExecutionService runtime：临时开启 `execution-feedback` 且移除支付要求，真实 `/lmpt open` 打开 GUI 后 slot 13 放入 `DIAMOND_SWORD`、点击 slot 15 触发 `upgrade-success` 与 `LMEXEC TALENT button=upgrade item=DIAMOND_SWORD`；移除输入物品后再次点击未产生新聊天消息，未触发 `LMEXEC TALENT`。
-- 2026-05-01 第二批 ExecutionService runtime cleanup：`cell-01` 已 stop + release，租约为空；端口 `25570/38080/38081` 均无监听；临时 `LmCore.jar`、`LmSkillView`、`LmPlayerTalent`、`ops.json`、测试配置、玩家数据与临时禁用的 `LmRandomDungeon` jar 均已恢复。
-- 2026-04-30 runtime acceptance cleanup：`cell-01` 已 stop + release，端口 `25570/38080/38081` 无监听；临时 jar、配置、SQLite、`ops.json`、临时 Germ 模板均已恢复或删除；本轮 dev DB 生成的 `lmshop_order id=3`、`lmvip` 测试 season/order/account/claim、`lmml_player_state` 测试行已清理，复查目标测试标记剩余为 0。
-- `F:/mcplugins/Lmshop`: `mvn -Dtest=LmCorePurchaseCostChargerTest,ShopPurchaseServiceTest test` 通过，14 tests。
-- `F:/mcplugins/Lmshop`: `mvn test` 通过，48 tests。
-- `F:/mcplugins/Lmshop`: `mvn package -DskipTests` 通过，并复制 `LmShopBridge.jar` 到本地 Paper 插件目录。
-- `F:/mcplugins/Lmshop` CostService 运行态补测：`cell-01` 同步当前 `LmCore.jar` / `LmShopBridge.jar` 和 `offers/solar.yml` 后，`/lmshop smart buy 1 <token>` 新增订单 `#7 [DELIVERY_DISPATCHED] smart / solar_pack / player_points 50`；重复 token 被拒且最新订单仍为 `#7`；测试后 `cell-01` 已 stop + release，`25570/38080/38081` 无监听。
-- `F:/mcplugins/LmCore-v2/scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-01 -SkipBuild -Json`: 通过，`ok=true`；`lmcore status`、`lmcore playerstate schema`、`lmcore runtime eval zzzderk {formula:100+20}` 三个命令均通过，runtime 断言命中 `original={formula:100+20}` 与 `value=120`；cleanup 显示 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`。
-- `F:/mcplugins/LmCore-v2`: `mvn package` 通过，70 tests。
-- `F:/mcplugins/LmCore-v2/waterfall-bridge`: `mvn package` 通过，10 tests。
-- `F:/mcplugins/SkinWardrobe`: `mvn package -DskipTests` 通过，产物 `target/LmSkinWardrobe-1.0.0.jar`。
-- `F:/mcplugins/SkinWardrobe/scripts/Invoke-PlayerStateV2SkinWardrobeBcSmoke.ps1 -BotCellId cell-04 -SourceBackendId cell-04 -TargetBackendId cell-03 -SkipBuild -Json`: `ok=true`，`bcConnect=localhost:25645`，`bcSmoke.ok=true`，`databaseEvidence.ok=true`。
-- SkinWardrobe 关键断言：`/lmcore status` 包含 `registered-handles=1, ready=1`；`/lmcore playerstate status zzzderk` 包含 `LmSkinWardrobe/skin-wardrobe-player-data local=READY, dirty=false`；`/lmcore playerstate transfers zzzderk 5` 包含 `source=cell-04,target=cell-03,state=COMMITTED`。
-- SkinWardrobe SQL 证据：`lmsw_player_equipped category_hex=E5B8BDE5AD90, skin_id=test_hat_20260101_variant, variant_id=black`。
-- SkinWardrobe 收尾复查：`cell-03/cell-04` 无租约；端口 `25645/25595/38110/38111/25585/38100/38101` 均未监听；`.codex-smoke-backup`、`TestCellBcBridgeHelper.jar`、`start-bc-backend-*.cmd` 均不存在；测试玩家 `lmsw_player_*` 与 `lmcore_player_state_*` 行计数均为 0。
-- `F:/mcplugins/LMMasterLoot/scripts/Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1 -BotCellId cell-04 -SourceBackendId cell-04 -TargetBackendId cell-03 -SkipBuild -Json`: 子智能体报告 `ok=true`，target 二次尝试后 `claimed_count=1`，cleanup 无残留。
-- `F:/mcplugins/LmCore-v2/scripts/Invoke-PlayerStateV2MultiHandleBcSmoke.ps1 -BotCellId cell-02 -SourceBackendId cell-02 -TargetBackendId cell-03 -SkipBuild -Json`: `ok=true`，`bcConnect=localhost:25645`，cleanup 中 `bcStopped=true, prepareRestored=true, artifactsRestored=true, databaseRowsReset=true`。
-- 多 handle SQL 证据：`lmsw_player_equipped category_hex=E5B8BDE5AD90, skin_id=test_hat_20260101_variant, variant_id=black`；`lmml_player_state lootbox_id=test, draw_count=1`；`lmloot_bctest_claimed_records reward_name=BC_LIMITED_REWARD, claimed_count=1`；`lmloot_bctest_win_records row_count=1`。
-- 2026-04-28 收尾复查：`cell-02/cell-03` 无租约；端口 `25645/25575/38090/38091/25585/38100/38101` 均未监听；相关 `.codex-smoke-backup`、`TestCellBcBridgeHelper.jar`、`start-bc-backend-*.cmd` 均不存在；测试玩家 `lmsw_player_*`、`lmml_player_state`、`lmloot_bctest_*`、`lmcore_player_state_*` 行计数均为 0 或临时表已不存在。
-- PowerShell AST 复查：`Invoke-PlayerStateV2MultiHandleBcSmoke.ps1` 与 `Invoke-PlayerStateV2MultiHandleBcHook.ps1` 均为 `errorCount=0`。
-- `F:/mcplugins/LmCore-v2`: `mvn -Dtest=DefaultPlayerStateSyncServiceTest test` 通过，43 tests。
-- `F:/mcplugins/LmCore-v2`: `mvn package -DskipTests` 通过，重新生成 `target/lm-core-1.1.0-SNAPSHOT.jar`。
-- `F:/mcplugins/LMMasterLoot`: `mvn test` 通过，12 tests；`mvn package -DskipTests` 通过。
-- `F:/mcplugins/LMMasterLoot/scripts/Invoke-PlayerStateV2LMMasterLootBcSmoke.ps1 -BotCellId cell-02 -SourceBackendId cell-02 -TargetBackendId cell-03 -ConcurrentClaim -SkipBuild -Json`: `ok=true`，DB 证据为 `lmml_player_state_draw_sum=1`、`lmloot_bctest_claimed_records claimed_count=1`、`lmloot_bctest_win_records_summary=1`，中奖者为 `zzztarget`。
-- 2026-04-28 concurrent claimed 收尾复查：`cell-02/cell-03` 无租约；端口 `25645/25575/38090/38091/25585/38100/38101` 均未监听；两个测试玩家 `lmml_player_state` 残留为 0，`lmloot_bctest_claimed_records` / `lmloot_bctest_win_records` 临时表不存在。
-- `F:/mcplugins/LmCore-v2`: `mvn clean install -DskipTests` 通过；`mvn package` 通过，71 tests。
-- `F:/mcplugins/LmAiSupport`: `mvn test` 通过，8 tests；`mvn package` 通过，8 tests。
-- `F:/mcplugins/LmAuditWatch`: `mvn test` 通过；`mvn package` 通过，多模块构建成功。
-- `F:/mcplugins/LmPlayerTalent/taboolib-poc`: `.\gradlew.bat test` 通过；`.\gradlew.bat build` 通过；`rg "LmCore|Vault|PlayerPoints|LegendCore|LegendWarehouse|lm-core|cc\.mcstory"` 在活动源码和 Gradle 文件无命中。
-- `F:/mcplugins/Lmshop`: `mvn test` 通过，42 tests；`mvn package -DskipTests` 通过。
-- `F:/mcplugins/LmWeChat`: `py -3 -m pytest scripts/tests/test_run_lmwechat_blackbox_smoke.py` 通过，35 tests；`mvn -DforkCount=0 test` 通过，126 tests；`mvn package -DskipTests` 通过；BlackBox `smoke / persistence / redis / two-player` 均 `outcome=passed`。
-- `F:/mcplugins/xchat`: `mvn compile` 通过；`mvn package -DskipTests` 通过并复制 `xchat.jar`；test-cell `cell-05` 临时部署 `LmCore-v2 + xchat + LmWeChat` 后 `Xchat v1.1-SNAPSHOT` enabled，`/xchat`、`/xchat all`、`/xchat local`、`/wechat profile 03016f78-18ac-377d-9ac7-68a909d070c2` 均由 relay 成功发送，客户端 screen state 为 `open=true`，并生成截图 `xchat-v2-smoke/001_after_xchat_local.png`、`002_after_wechat_profile.png`。
-- 基础能力接入收尾复查：旧路径扫描 `F:/mcplugins/LmCore/` 在六个仓库非构建产物中无命中；test-cell 全部 `locked=false`；`cell-05` 端口 `25605/38120/38121` 无监听；临时 `xchat.jar` 与 `plugins/Xchat/` 已清理。
-- `F:/mcplugins/LmVIP`: `F:/mcplugins/LmBattlePass/gradlew.bat -p F:/mcplugins/LmVIP clean build --stacktrace` 通过；test-cell `cell-01` 临时部署 `LmCore-v2 + LuckPerms-Bukkit-5.4.145 + LmVIP` 后 `/lmcore status` 包含 `LmVIP`、`available`、`registered-handles=0`，`/lmcore testdb LmVIP` 成功，`/vipadmin season start`、`/vipadmin points add`、`/vipadmin info` 成功；DB 证据为 `lmvip_seasons=1`、`lmvip_transactions=1`、`zzzderk total_points=100, vip_level=1`。
-- `LmVIP` smoke 收尾：本轮 owner 已释放，临时 `LmVIP.jar/LuckPerms.jar` 已删除，`ops.json=[]` 已恢复，`lmvip_%` 测试表已删除；`cell-01` 随后被其他 owner 租用，本轮未继续触碰。
-- `F:/mcplugins/LmCore-v2`: 2026-06-21 1.20.1 兼容基线验证通过；`mvn -Dtest=RuntimeCompatibilityStatusTest,LmCoreCommandTest test` 通过 17 tests，`mvn test` 通过 124 tests，`mvn -f waterfall-bridge/pom.xml test` 通过 10 tests，`mvn package -DskipTests` 通过；`cell-06` / Arclight 1.20.1 命令 smoke 中 `/lmcore status`、`/lmcore deps`、`/lmcore testdb`、`/lmcore runtime eval bot_player {formula:100+20}`、`/lmcore reload` 均成功，`LmSquad` enabled，DB / Redis operational；cleanup 后 `cell-06` unlocked，端口 `25615/38130/38131` 无监听，临时 `LmSquad.jar` 已移除。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 收尾复核补跑 `mvn package -DskipTests` 通过并复制主插件到本地 Paper 插件目录；`mvn -f waterfall-bridge/pom.xml package -DskipTests` 通过且默认只产出 bridge jar；`javap` 复查 Spigot API 1.12.2 `StandardMessenger.validateChannel` 只检查非空和 `length <= 20`，默认 `lmcore:ps` 长度 9 且满足 1.13+ 命名空间格式。后续复核修复后补跑：PowerShell AST 解析 3 个脚本 `errorCount=0`；`scripts/Test-WaterfallBridgeSmoke.ps1` 通过；`mvn test` 通过 125 tests；`mvn -f waterfall-bridge/pom.xml test` 通过 13 tests；最终 `mvn package -DskipTests` 与 `mvn -f waterfall-bridge/pom.xml package -DskipTests` 均通过；临时脚本验证同名旧 OP UUID 会被替换为正确 bot UUID 且保留其他 OP。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 Lightfall 真实代理 smoke 通过；`Invoke-WaterfallBridgeSmoke.ps1 -UseTestCellBc -SkipBuild -Scenario success` 使用临时 Lightfall BC config 返回 `ok=true`、`observedState=transfer-succeeded`，代理日志证据包含 `Enabled lightfall`、`Loaded plugin LmCoreWaterfallBridge version 1.1.0`、`proxy=lightfall`、`ServerConnector [cell-02] has connected`、`ServerConnector [cell-03] has connected`。发现并修复 smoke 脚本二进制快照 restore 会损坏 jar 的问题后，补跑 `scripts/Test-WaterfallBridgeSmoke.ps1` 通过，`mvn -f waterfall-bridge/pom.xml test` 通过 13 tests；收尾复查 `cell-02/cell-03` 无租约、相关端口无监听、相关进程无残留，临时 Lightfall jar/config 已删除，cell active jar 已重新复制为当前构建产物并通过 `jar tf`。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 Lightfall + 1.20.1 modern 后端 smoke 通过；`Invoke-WaterfallBridgeSmoke.ps1 -BackendProfile modern-1201 -UseTestCellBc -UseDevStackConfig -ModernBotExtraModJars F:/minecraft/test-cells/artifacts/lightfallclient-1.2.0.jar -Scenario success` 返回 `ok=true`、`observedState=transfer-succeeded`，`targetObservation.targetConnected=true`；同参数 `-Scenario source-timeout` 返回 `ok=true`、`observedState=transfer-cancelled`，`timeoutObservation.blocked=true`、`targetConnectedAfterBlock=false`。复核修复后 fresh `success` / fresh `source-timeout` 再次通过，JSON cleanup 包含 `botProcessExited.exited=true`、`botExtraModsRestored=true`、helper/launcher removed，prepare 快照包含 `serverPropertiesPath`。收尾复查端口 `25615/38130/38131/25625/38140/38141/25645` 无监听，`cell-06/cell-07` 无租约，匹配进程 0，临时 client mod、target PlaceholderAPI、helper、launcher、临时 Lightfall jar/config 和旧 `.codex-smoke-backup` 均不存在。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 1.20.1 PlaceholderAPI present smoke 通过；`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-06 -CellConfigPath F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/cells-1201.json -SkipBuild -UseDevStackConfig -Json` 返回 `ok=true`。命令链包含 `/lmcore runtime eval bot_player {papi:%lmcore_server_id%}`，断言命中 `original={papi:%lmcore_server_id%}` 与 `value=cell-06`；cleanup 为 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`、`tempMySqlClientConfigRemoved=true`。收尾复查端口 `25615/38130/38131` 无监听，`cell-06` 无租约，插件目录恢复为原 `lm-core-1.1.0-SNAPSHOT.jar` 与 `PlaceholderAPI-2.11.6.jar`，`%TEMP%` 无 `lmcore-mysql-client-*.ini` 残留。PowerShell AST 解析 `Invoke-TestCellLmCoreDiagnostics.ps1`、`Invoke-WaterfallBridgeSmoke.ps1`、`Test-WaterfallBridgeSmoke.ps1` 均为 `errorCount=0`；`scripts/Test-WaterfallBridgeSmoke.ps1` 通过。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 1.20.1 Redis pub/sub selftest smoke 通过；新增 `/lmcore redis selftest [topic]` 并纳入 diagnostics。`mvn "-Dtest=LmCoreCommandTest,RedisTopicRoutingRulesTest,DefaultRedisEventServiceTest" test` 通过 21 tests，`mvn test` 通过 128 tests，PowerShell AST 解析 `scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 为 `errorCount=0`。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-06 -CellConfigPath F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/cells-1201.json -SkipBuild -UseDevStackConfig -Json` 返回 `ok=true`、`details.runRedisSelftest=true`；命令链中 `/lmcore redis selftest lmcore.selftest.diagnostics` 断言命中 `Redis selftest PASS`、`topic=lmcore.selftest.diagnostics`、`received=true`。cleanup 为 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`、`tempMySqlClientConfigRemoved=true`；收尾复查端口 `25615/38130/38131` 无监听，`cell-06` 无租约，插件目录恢复为 `lm-core-1.1.0-SNAPSHOT.jar` 与 `PlaceholderAPI-2.11.6.jar`，`%TEMP%` 无 `lmcore-mysql-client-*.ini` 残留。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 1.20.1 配置默认值迁移 smoke 通过；`scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 新增 `-RunConfigDefaultsSmoke`，且 `-UseDevStackConfig` 自动开启。`mvn -Dtest=ConfigDefaultsSupportTest test` 通过 1 test，`mvn test` 通过 128 tests，`mvn package -DskipTests` 通过。Windows PowerShell 5.1 parser 解析 diagnostics 脚本 `errorCount=0`，脚本内无非 ASCII 字符。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-06 -CellConfigPath F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/cells-1201.json -SkipBuild -UseDevStackConfig -Json` 返回 `ok=true`、`details.runConfigDefaultsSmoke=true`；`configDefaultsSmoke.startup.ok=true`、`afterReload.ok=true`，旧 `ai.user-agent=codex-config-defaults-smoke` 保留，`log-cleanup.enabled=true`、`retention-days=15`、`interval-hours=24` 补回。cleanup 为 `deploymentRestored=true`、`cellStopped=true`、`leaseReleased=true`、`diagnosticDatabaseDropped=true`、`tempMySqlClientConfigRemoved=true`；收尾复查端口 `25615/38130/38131` 无监听，`cell-06` 无租约，插件目录恢复为 `lm-core-1.1.0-SNAPSHOT.jar` 与 `PlaceholderAPI-2.11.6.jar`，`%TEMP%` 无 `lmcore-mysql-client-*.ini` 残留。
-- `F:/mcplugins/LmCore-v2`: 2026-06-22 1.20.1 ItemService native/missing smoke 通过；新增 `/lmcore item selftest <玩家> [material]` 与只读 `/lmcore item resolve <玩家> <mm-|ni-表达式>`，`scripts/Invoke-TestCellLmCoreDiagnostics.ps1` 新增 `-RunItemServiceSmoke`，且 `-UseDevStackConfig` 自动开启。`mvn "-Dtest=LmCoreCommandTest,ItemLibraryExpressionParserTest" test` 通过 26 tests；`mvn test` 通过 130 tests；`mvn package -DskipTests` 通过；Windows PowerShell parser 解析 diagnostics 脚本 `errorCount=0`。`scripts/Invoke-TestCellLmCoreDiagnostics.ps1 -CellId cell-06 -CellConfigPath F:/mcplugins/BlackBoxPro-dev-2.0/scripts/test-cells/cells-1201.json -SkipBuild -UseDevStackConfig -Json` 返回 `ok=true`、`details.runItemServiceSmoke=true`；命令链中 `/lmcore item selftest bot_player DIAMOND`、`/lmcore item resolve bot_player mm-lmcore_missing_probe*1`、`/lmcore item resolve bot_player ni-lmcore_missing_probe*1` 均 `ok=true`，分别断言 `Item selftest PASS`、`MythicMobs plugin is missing or disabled`、`NeigeItems plugin is missing or disabled`。cleanup 为部署恢复、cell stop/release、诊断库删除和临时 MySQL client ini 删除均成功；收尾复查 `cell-06` status 为未运行，端口 `25615/38130/38131` 无监听，插件目录恢复为 `lm-core-1.1.0-SNAPSHOT.jar` 与 `PlaceholderAPI-2.11.6.jar`，`%TEMP%` 无 `lmcore-mysql-client-*.ini` 残留。
+- `mvn.cmd clean package`：193 tests passed，BUILD SUCCESS。
+- `mvn.cmd clean package`（`waterfall-bridge`）：42 tests passed，BUILD SUCCESS。
+- `DefaultProxyTransferServiceTest`：包含禁用/弱 secret fail-closed 和签名 socket round-trip。
+- `ProxyTransferCoordinatorTest`：5 tests，覆盖 listener 类必须 `public`、成功、connect timeout、player disconnect、probe timeout 与迟到事件。
+- JAR 内容和 `javap -verbose`：新增关键 class 存在，class major version 52。
+- `git diff --check`：无 whitespace error，仅 Git 的 LF/CRLF 转换提示。
+- 真实 Waterfall + `cell-02 -> cell-03` 首次连接复现 `ProxyTransferCoordinator` 不是 `public` 导致 `ServerConnectedEvent` 反射 `IllegalAccessException` 并断开玩家；已改为 `public final`，修复后该异常不再出现。
+- 最终运行 owner=`codex-proxy-api-20260905-r4`，bot=`cell-02`，目标=`cell-03`，wrapper JSON `ok=true`、`observedState=transfer-succeeded`，四项 API 结果通过；源服 10:46:48/51 返回三个边界结果，10:46:53 返回 `OK`，目标服同秒记录 `zzzderk logged in`。
+- 原始日志证据：`target/proxy-transfer-smoke-20260905/{source,target,proxy}.log`；验收 hook：`target/proxy-transfer-runtime-hook.ps1`。hook 使用共享读取模式读取活动日志，等待结构化 API 结果及目标登录；不能直接使用 `File.ReadAllText` 读取 Windows 活动日志。
+- wrapper 修复：识别带注释的 `server.proxy-bridge.enabled`、生成 `server-auth.secrets`、支持 probe JAR 和前后 hook；legacy test-cell 部署前持有租约，快照恢复后释放租约。`scripts/Test-WaterfallBridgeSmoke.ps1` 通过，含真实默认模板回归。
+- 对照命令 `/lmcorebridge send` 缺少 `lmcorebridge.command.send.self` 权限，未当作 API 验收路径；共享 BlackBoxPro target relay 本身不验证玩家所在后端，必须配合 hook 和三端日志。
+- 测试结束后 cell 租约已释放、相关端口无监听；配置已恢复无密钥模板。临时 probe 与 bridge JAR 位于 `F:/minecraft/test-cells/.codex-recovery/proxy-transfer-20260905`，可恢复。
+- 复查 `cell-01..05 locked=false`，本次相关监听端口和 test-cell Java/CMD 进程均为 0；临时 probe/helper/bridge JAR 已从加载目录移除，原始 fixture 保留在恢复目录；两个后端与 bridge 配置哈希匹配无密钥模板。原有后端 LmCore JAR 按快照保留。
+- 合并前 `origin/main...HEAD` 为 `0 13`；按用户明确授权，另行提交转服 API、v4 请求响应配对、签名屏障响应、listener 可见性修复和 smoke 修复，再快进本地 main。没有推送或部署生产。
+- 合并候选从暂存区导出到 `target/merge-candidate-20260905/` 独立验证：主模块 189 tests、bridge 42 tests，失败/错误/跳过均为 0，两端 package 和 smoke 脚本回归通过。完整工作区先前的 193 tests 包含未纳入此次提交的 4 项测试，不能混用计数。
+- 候选仍使用已提交旧 POM；打包时显式覆盖 `local.deploy.dir/file` 到候选目录下 `deployment-check/`，避免默认复制到 Paper 目录。工作区中的 `local-deploy` profile 调整和 Gson 升级保持未提交。
+- 真实 smoke 验证的是完整工作区；本轮合并候选剔除了不相关聊天、Redis、Gson 等改动，桥接与 API 实现不变，但未对该精确候选再次启动真实 test-cell。
